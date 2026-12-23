@@ -24,6 +24,23 @@ python3 scripts/build_zipapp.py
 dist/sidetalk --version
 ```
 
-The executable archive contains the launcher, Python modules and MIT license. Run it from a separate Git project to check discovery. To build the wheel and source distribution with an installed build frontend, run `python3 -m build`. Packaging uses setuptools 77 or newer. Verify the wheel in a clean virtual environment before a release. Build outputs belong under `dist/` and stay out of Git.
+The executable archive contains the launcher, Python modules and MIT license. Run it from a separate Git project to check discovery. For a full build, install setuptools 77 or newer in your local build environment. Runtime installation has no third-party dependencies.
 
-The GitHub workflow runs on pull requests or manual dispatch. It tests Linux and macOS and performs no release or package upload.
+## Preparing a version
+
+Use semantic versioning. Increment the patch number for compatible fixes, the minor number for new features, and the major number for breaking changes after 1.0. During 0.x development, describe any incompatibilities and required migration in the release notes.
+
+1. Update `__version__` in `sidetalk_core/__init__.py` and prepend the new entry to `RELEASES`. Set the previous entry’s version to its literal value. Keep `In preparation` until the release date is agreed.
+2. Run `python3 scripts/check_release.py --write` to refresh the README and changelog. Review the result and the upgrade instructions. The CLI, dashboard and package metadata use the same version.
+3. Run the commands below from a clean, reviewed checkout. Set the intended tag to match the version. The check only compares strings and never creates a Git tag.
+
+```sh
+python3 scripts/check_release.py --tag v0.2.0
+python3 -m unittest discover -v
+python3 scripts/build_release.py
+(cd dist && shasum -a 256 -c sidetalk-0.2.0-SHA256SUMS)
+```
+
+The build produces a versioned executable Python archive, source distribution, wheel and checksums. It compares package contents with the sources, license and version. Check the wheel in a clean virtual environment and the standalone executable in another worktree. Rehearse upgrades with a copy of the previous version’s data. Review the package manifest, run the two-client smoke test and check CI before publishing.
+
+The GitHub workflow runs on pull requests or manual dispatch. It checks release notes and tests on Linux and macOS. Neither the scripts nor CI publish releases, upload packages, install global hooks or change repository visibility. Keep build outputs under `dist/` out of Git.

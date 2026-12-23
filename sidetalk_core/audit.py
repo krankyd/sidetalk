@@ -3,7 +3,7 @@ from collections import defaultdict
 from pathlib import Path
 from subprocess import TimeoutExpired
 
-from .project import Problem, Project, git
+from .project import Problem, Project, git, remaining
 
 
 def peer(project, root):
@@ -43,9 +43,10 @@ def audit(store, *, local_agent=None):
         try:
             checkout = peer(project, root)
             for value in checkout.dirty():
+                remaining(10)
                 try:
-                    key, = checkout.paths([str(root / value)], resources=False)
-                    dirty[key].add(str(root))
+                    for key in checkout.paths([str(root / value)], resources=False):
+                        dirty[key].add(str(root))
                 except (Problem, OSError, RuntimeError) as exc:
                     errors.append(f"{root}: {exc}")
         except (Problem, OSError, TimeoutExpired) as exc:

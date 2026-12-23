@@ -2,8 +2,12 @@
 from contextlib import contextmanager
 import sqlite3
 import time
+import uuid
 
-from .project import Conflict, Problem, agent_name, clean, private_home
+from . import SCHEMA_VERSION
+from .activity import Activity, validate_id
+from .project import Conflict, Problem, agent_name, clean, remaining
+from .upgrade import database_path
 from .audit import recovery_risks
 
 DEFAULT_TTL = 1800
@@ -35,25 +39,17 @@ def stale(agent, now):
     return bool(agent["offline"] or agent["seen"] + agent["ttl"] <= now)
 
 
-def validate_id(value):
-    if not 0 < value < 2**63:
-        raise Problem("Expected a positive message ID.")
-    return value
-
-
-class Store:
-    def __init__(self, project, *, clock=time.time, timeout=5):
+class Store(Activity):
+    def __init__(self, project, *, clock=time.time, timeout=5, initialize=None):
         self.project = project
         self.clock = clock
-        self.path = private_home() / (project.key + ".sqlite3")
-        if self.path.is_symlink():
-            raise Problem("Refusing a symlinked database.")
-        self.db = sqlite3.connect(self.path, timeout=timeout, isolation_level=None)
+        self.path = database_path(project, initialize)
+        self.db = sqlite3.connect(self.path, timeout=remaining(timeout), isolation_level=None)
         self.db.row_factory = sqlite3.Row
         try:
             self.db.execute("PRAGMA foreign_keys=ON")
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version < 2:
+            if version < SCHEMA_VERSION:
                 with self.transaction():
                     # A concurrent first invocation may already have initialized the file.
                     version = self.db.execute("PRAGMA user_version").fetchone()[0]
@@ -68,11 +64,37 @@ class Store:
                                         "(SELECT branch FROM agents WHERE name=owner)")
                         self.db.execute("PRAGMA user_version=2")
                         version = 2
-            if version != 2:
+                    if version == 2:
+                        self._upgrade_v3()
+                        version = 3
+            if version != SCHEMA_VERSION:
                 raise Problem("Unsupported database version. Check your Sidetalk version.")
+            self.identity = self.db.execute("SELECT database_id FROM metadata").fetchone()[0]
         except BaseException:
             self.db.close()
             raise
+
+    def _upgrade_v3(self):
+        statements = [
+            "CREATE TABLE metadata(database_id TEXT PRIMARY KEY, last_id INTEGER NOT NULL)",
+            "ALTER TABLE messages ADD COLUMN delivery TEXT",
+            "ALTER TABLE messages ADD COLUMN delivery_until INTEGER",
+            "ALTER TABLE agents ADD COLUMN session TEXT",
+            """CREATE TABLE activity(id INTEGER PRIMARY KEY, at INTEGER NOT NULL,
+               action TEXT NOT NULL, actor TEXT NOT NULL, path TEXT NOT NULL, peer TEXT,
+               offer INTEGER, reviewed INTEGER NOT NULL)""",
+            "CREATE INDEX activity_path ON activity(path,id)",
+            """CREATE TABLE hook_events(agent TEXT, client TEXT, event TEXT, at INTEGER,
+               PRIMARY KEY(agent,client,event))""",
+            "CREATE TABLE installed(path TEXT PRIMARY KEY, digest TEXT NOT NULL)",
+            """CREATE TABLE probes(agent TEXT, peer TEXT, at INTEGER,
+               PRIMARY KEY(agent,peer))""",
+        ]
+        for statement in statements:
+            self.db.execute(statement)
+        self.db.execute("INSERT INTO metadata SELECT ?, coalesce(max(id),0) FROM messages",
+                        (uuid.uuid4().hex,))
+        self.db.execute("PRAGMA user_version=3")
 
     def close(self):
         self.db.close()
@@ -91,7 +113,8 @@ class Store:
     def rows(self, sql, *args):
         return [dict(row) for row in self.db.execute(sql, args)]
 
-    def touch(self, name, *, task=None, ttl=None, join=False):
+    def touch(self, name, *, task=None, ttl=None, join=False, resume=False, new_session=False,
+              session=None, event=None):
         """Bind a name to a checkout. An expired lease never silently moves its files."""
         agent_name(name)
         root = str(self.project.root)
@@ -103,20 +126,46 @@ class Store:
         with self.transaction() as now:
             old = self.db.execute("SELECT * FROM agents WHERE name=?", (name,)).fetchone()
             if old:
-                if old["root"] != root:
+                moving = old["root"] != root
+                if moving or new_session:
                     owns = self.db.execute("SELECT 1 FROM claims WHERE owner=?", (name,)).fetchone()
                     if owns or not join or not stale(old, now):
-                        raise Conflict(f"{name} belongs to {old['root']}. Use a distinct agent name.")
-                if task is None:
-                    task = old["task"]
-                if ttl is None:
-                    ttl = old["ttl"]
+                        raise Conflict(f"{name} is active or has claims. Use a distinct agent name.")
+                    self._retire_offers(name, now)
+                    self.db.execute("DELETE FROM hook_events WHERE agent=?", (name,))
+                    self.db.execute("DELETE FROM probes WHERE agent=? OR peer=?", (name, name))
+                else:
+                    if old["offline"] and not (join or resume):
+                        raise Conflict("Agent is offline. Explicitly join or heartbeat to resume.")
+                    if event and old["session"] and session != old["session"]:
+                        raise Conflict("A different session owns this identity. Use another name.")
+                    session = session or old["session"]
+                    if task is None:
+                        task = old["task"]
+                    if ttl is None:
+                        ttl = old["ttl"]
             self.db.execute("""
-                INSERT INTO agents(name, root, branch, task, seen, ttl) VALUES(?,?,?,?,?,?)
+                INSERT INTO agents(name,root,branch,task,seen,ttl,session) VALUES(?,?,?,?,?,?,?)
                 ON CONFLICT(name) DO UPDATE SET root=excluded.root, branch=excluded.branch,
-                  task=excluded.task, seen=excluded.seen, ttl=excluded.ttl, offline=0
-                """, (name, root, branch, task or "", now, ttl or DEFAULT_TTL))
+                  task=excluded.task, seen=excluded.seen, ttl=excluded.ttl, offline=0,
+                  session=excluded.session
+                """, (name, root, branch, task or "", now, ttl or DEFAULT_TTL, session))
+            if event:
+                self.db.execute("INSERT OR REPLACE INTO hook_events VALUES(?,?,?,?)",
+                                (name, *event, now))
         return {"agent": name, "root": root, "branch": branch, "ttl": ttl or DEFAULT_TTL}
+
+    def _retire_offers(self, name, now):
+        pending = self.rows("SELECT o.id,m.sender FROM offers o JOIN messages m ON o.id=m.id "
+                            "WHERE recipient=? AND state='pending'", name)
+        for row in pending:
+            mid = row["id"]
+            paths = [r[0] for r in self.db.execute("SELECT path FROM claims WHERE offer=?", (mid,))]
+            self._record(now, "supersede", name, paths, peer=row["sender"], offer=mid)
+            self.db.execute("UPDATE offers SET state='superseded' WHERE id=?", (mid,))
+            self.db.execute("UPDATE claims SET offer=NULL WHERE offer=?", (mid,))
+            self._post(name, row["sender"], "update", "Handoff superseded",
+                       f"Session changed. Please review and re-offer handoff #{mid}.", now, mid)
 
     def leave(self, name):
         with self.transaction():
@@ -130,9 +179,10 @@ class Store:
         if agent_name(recipient) == sender:
             raise Problem("Choose a different recipient.")
         subject = " ".join(clean(subject, 200).split())
+        self.db.execute("UPDATE metadata SET last_id=last_id+1")
         cursor = self.db.execute("""
-            INSERT INTO messages(sender, recipient, kind, subject, body, sent, parent)
-            VALUES(?,?,?,?,?,?,?)
+            INSERT INTO messages(id, sender, recipient, kind, subject, body, sent, parent)
+            SELECT last_id,?,?,?,?,?,?,? FROM metadata
             """, (sender, recipient, kind, subject, clean(body, 20000), now, parent))
         return {"id": cursor.lastrowid, "kind": kind, "to": recipient, "parent": parent}
 
@@ -163,17 +213,24 @@ class Store:
                                 " WHERE id=?", (now, now, mid))
         return {"acknowledged": ids}
 
+    def _mail_rows(self, name, history=False, pending=False, available_at=None):
+        if history:
+            where, params = "(recipient=? OR sender=?)", (name, name)
+        else:
+            where, params = "recipient=? AND " + ("acked IS NULL" if pending else "read IS NULL"), (name,)
+        if available_at is not None:
+            where += " AND (delivery_until IS NULL OR delivery_until<=?)"
+            params += (available_at,)
+        return self.rows("""
+            SELECT m.id, m.sender, m.recipient, m.kind, m.subject, m.body, m.sent, m.parent,
+              m.noticed, m.read, m.acked, o.state AS handoff,
+              (SELECT min(id) FROM messages WHERE parent=m.id AND kind='reply') AS answer
+            FROM messages m LEFT JOIN offers o ON m.id=o.id WHERE """ + where + " ORDER BY m.id", *params)
+
     def mail(self, name, *, peek=False, history=False, pending=False):
         consume = not (peek or history)
         with self.transaction(write=consume) as now:
-            if history:
-                where, params = "(recipient=? OR sender=?)", (name, name)
-            else:
-                where, params = "recipient=? AND " + ("acked IS NULL" if pending else "read IS NULL"), (name,)
-            rows = self.rows("""
-                SELECT m.*, o.state AS handoff,
-                  (SELECT min(id) FROM messages WHERE parent=m.id AND kind='reply') AS answer
-                FROM messages m LEFT JOIN offers o ON m.id=o.id WHERE """ + where + " ORDER BY m.id", *params)
+            rows = self._mail_rows(name, history, pending, now if consume else None)
             if consume:
                 self.db.executemany("UPDATE messages SET read=? WHERE id=? AND read IS NULL",
                                     ((now, row["id"]) for row in rows))
@@ -206,7 +263,8 @@ class Store:
             raise Problem("Expected a message sent by this agent.")
         if ack:
             return {"acknowledged": mid} if original["acked"] is not None else None
-        return self.rows("SELECT *, NULL AS handoff, NULL AS answer FROM messages"
+        return self.rows("SELECT id,sender,recipient,kind,subject,body,sent,parent,noticed,read,acked,"
+                         " NULL AS handoff, NULL AS answer FROM messages"
                          " WHERE parent=? AND kind='reply' ORDER BY id", mid)
 
     def claims(self):
@@ -237,6 +295,7 @@ class Store:
                 raise Conflict(", ".join(errors))
             if reserve:
                 branch = self._branch(name)
+                self._record(now, "claim", name, [p for p in paths if p not in held])
                 self.db.executemany("INSERT INTO claims(path, owner, since, claimed_branch)"
                                     " VALUES(?,?,?,?) ON CONFLICT(path) DO NOTHING",
                                     ((p, name, now, branch) for p in paths))
@@ -255,8 +314,9 @@ class Store:
         return paths
 
     def release(self, name, paths):
-        with self.transaction():
+        with self.transaction() as now:
             paths = self._owned(name, paths)
+            self._record(now, "release", name, paths)
             self.db.executemany("DELETE FROM claims WHERE path=?", ((p,) for p in paths))
         return {"released": paths}
 
@@ -268,6 +328,7 @@ class Store:
             body = "\n".join(paths) + ("\n\n" + note if note else "")
             result = self._post(name, recipient, "handoff", "Reservation handoff", body, now)
             mid = result["id"]
+            self._record(now, "offer", name, paths, peer=recipient, offer=mid)
             self.db.execute("INSERT INTO offers(id) VALUES(?)", (mid,))
             self.db.executemany("UPDATE claims SET offer=? WHERE path=?", ((mid, p) for p in paths))
         return result
@@ -284,6 +345,8 @@ class Store:
             if name != (sender if action == "cancel" else recipient):
                 raise Conflict("This agent cannot resolve that handoff.")
             owner = recipient if action == "accept" else sender
+            paths = [row[0] for row in self.db.execute("SELECT path FROM claims WHERE offer=?", (mid,))]
+            self._record(now, action, name, paths, peer=recipient if name == sender else sender, offer=mid)
             if action == "accept":
                 self.db.execute("UPDATE claims SET offer=NULL, owner=?, since=?, claimed_branch=?"
                                 " WHERE offer=?", (owner, now, self._branch(owner), mid))
@@ -310,6 +373,8 @@ class Store:
             if current != previous:
                 raise Conflict("Ownership changed during review. Check status again.")
             for offer in {row["offer"] for row in current if row["offer"] is not None}:
+                bundle = [r[0] for r in self.db.execute("SELECT path FROM claims WHERE offer=?", (offer,))]
+                self._record(now, "supersede", name, bundle, peer=owner, offer=offer)
                 self.db.execute("UPDATE offers SET state='superseded' WHERE id=?", (offer,))
                 self.db.execute("UPDATE claims SET offer=NULL WHERE offer=?", (offer,))
                 recipient = self.db.execute("SELECT recipient FROM messages WHERE id=?", (offer,)).fetchone()[0]
@@ -317,6 +382,7 @@ class Store:
                     self._post(name, recipient, "update", "Handoff superseded",
                                f"Recovery superseded handoff #{offer}.", now, offer)
             branch = self._branch(name)
+            self._record(now, "recover", name, paths, peer=owner, reviewed=reviewed)
             self.db.executemany("UPDATE claims SET owner=?,since=?,claimed_branch=? WHERE path=?",
                                 ((name, now, branch, p) for p in paths))
             self._post(name, owner, "update", "Stale reservations recovered", "\n".join(paths), now)
@@ -332,7 +398,7 @@ class Store:
     def snapshot(self):
         with self.transaction(write=False) as now:
             agents = self.rows("""
-                SELECT a.*, (SELECT count(*) FROM messages WHERE recipient=a.name AND read IS NULL)
+                SELECT name,root,branch,task,seen,ttl,offline, (SELECT count(*) FROM messages WHERE recipient=a.name AND read IS NULL)
                     AS unread FROM agents a ORDER BY name
                 """)
             claims = self.claims()
@@ -343,4 +409,4 @@ class Store:
             recent = self.rows("SELECT id,sender,recipient,kind,subject,sent,read,acked,parent"
                                " FROM messages ORDER BY id DESC LIMIT 10")
             return {"now": now, "agents": agents, "claims": claims, "offers": offers,
-                    "recent": recent}
+                    "recent": recent, "questions": self.questions()}

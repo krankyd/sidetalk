@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 
-from . import __version__, display, hooks
+from . import RELEASES, __version__, display, doctor, hooks
 from .audit import audit
 from .project import Conflict, Problem, Project, agent_name
 from .store import Store
@@ -28,9 +28,28 @@ def parser():
     def command(name, description):
         return commands.add_parser(name, parents=[common], help=description, description=description)
 
+    version = command("version", "Show the app, database schema and runtime versions.")
+    version.add_argument("--history", action="store_true", help="include bundled release notes")
+    init = command("init", "Choose fresh state or import a verified 0.1 database.")
+    choice = init.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--fresh", dest="initialize", action="store_const", const="fresh")
+    choice.add_argument("--import-legacy", dest="initialize", action="store_const", const="import")
+    health = command("doctor", "Check the local database, session and project hooks.")
+    health.add_argument("--redact", action="store_true", help="omit paths, branches and agent names")
+    health.add_argument("--pair", metavar="PEER", help="check shared state with a second terminal")
+    health.add_argument("--expect-id", help="require the database ID printed by the other terminal")
+    command("questions", "List unanswered questions. Use --agent to filter.")
+    command("show", "Inspect one sent or received message without consuming it.").add_argument("id", type=int)
+    log = command("activity", "Show ownership changes, newest first.")
+    log.add_argument("--limit", type=int, default=50)
+    log.add_argument("path", nargs="?")
+    prune = command("prune", "Preview removal of completed, acknowledged conversations.")
+    prune.add_argument("--days", required=True, type=int, help="minimum age in days")
+    prune.add_argument("--apply", action="store_true", help="permanently remove the eligible threads")
     join = command("join", "Register a session and renew its reservations.")
     join.add_argument("name", nargs="?")
     join.add_argument("--task")
+    join.add_argument("--new-session", action="store_true", help="retire an inactive, claim-free identity")
     join.add_argument("--ttl", type=int, help="stale after this many seconds of inactivity (default 1800)")
     command("heartbeat", "Renew presence and all reservations.")
     command("leave", "Mark this session offline, retaining reservations for review.")
@@ -91,6 +110,8 @@ def parser():
                     if verb == "hooks" else "Handle a native hook event on stdin.")
         p.add_argument("client", choices=hooks.CONFIGS)
         p.add_argument("--strict", action="store_true", help="require reservations for known edits")
+        if verb == "hook":
+            p.add_argument("--database-id", help=argparse.SUPPRESS)
         if verb == "hooks":
             mode = p.add_mutually_exclusive_group()
             mode.add_argument("--install", action="store_true", help="merge in this worktree only")
@@ -116,9 +137,7 @@ def watch(args, store, name, ttl):
             store.touch(name)
             renew = time.monotonic() + ttl / 3
         if store.has_unread(name):
-            messages = store.mail(name)
-            if messages:
-                output(args, messages, display.mail_lines(messages))
+            store.deliver(name, lambda rows: output(args, rows, display.mail_lines(rows)))
         time.sleep(0.5)
 
 
@@ -141,7 +160,7 @@ def wait_for(args, store, name, ttl):
         time.sleep(min(0.5, max(0, deadline - time.monotonic())))
 
 
-def reservations(args, store, name):
+def reservation_paths(args, project):
     inputs = list(args.paths)
     if args.issue is not None:
         inputs.append("@issue:" + args.issue)
@@ -150,9 +169,13 @@ def reservations(args, store, name):
             raise Problem("--all cannot be combined with paths or --issue.")
         paths = None
     elif inputs:
-        paths = store.project.paths(inputs)
+        paths = project.paths(inputs, follow=args.command in ("claim", "check"))
     else:
         raise Problem("Specify paths, a resource or --issue.")
+    return paths
+
+
+def reservations(args, store, name, paths):
     if args.command == "release":
         return store.release(name, paths)
     if args.command == "handoff":
@@ -164,6 +187,25 @@ def reservations(args, store, name):
 
 def run(args, store):
     verb = args.command
+    if verb == "init":
+        output(args, {"initialized": args.initialize, "database_id": store.identity})
+        return 0
+    if verb == "doctor":
+        report = doctor.diagnose(store, args.agent, args.pair, args.expect_id, args.redact)
+        output(args, report, display.diagnostic_lines(report))
+        return 3 if report["problems"] else 0
+    if verb == "questions":
+        rows = store.questions(agent_name(args.agent) if args.agent else None)
+        output(args, rows, display.question_lines(rows, int(store.clock())))
+        return 0
+    if verb == "activity":
+        path = store.project.paths([args.path], follow=False)[0] if args.path else None
+        rows = store.activity(args.limit, path)
+        output(args, rows, display.activity_lines(rows))
+        return 0
+    if verb == "prune":
+        output(args, store.prune(args.days, args.apply))
+        return 0
     if verb in ("status", "dashboard"):
         if verb == "dashboard" and not args.once:
             if args.json or not math.isfinite(args.interval) or args.interval < 0.2:
@@ -182,6 +224,10 @@ def run(args, store):
     if not name:
         raise Problem("Set SIDETALK_AGENT or pass --agent NAME.")
     agent_name(name)
+    if verb == "show":
+        rows = store.message(name, args.id)
+        output(args, rows, display.mail_lines(rows))
+        return 0
     if verb == "leave":
         output(args, store.leave(name))
         return 0
@@ -190,15 +236,18 @@ def run(args, store):
                               pending=getattr(args, "pending", False))
         output(args, messages, display.mail_lines(messages) if messages else ["No messages."])
         return 0
+    if verb in ("claim", "release", "check", "recover", "handoff"):
+        paths = reservation_paths(args, store.project)
     presence = store.touch(name, task=getattr(args, "task", None), ttl=getattr(args, "ttl", None),
-                           join=verb == "join")
+                           join=verb == "join", resume=verb == "heartbeat",
+                           new_session=getattr(args, "new_session", False))
     if verb in ("heartbeat", "join"):
         result = presence
     elif verb == "inbox":
         if args.watch:
             return watch(args, store, name, presence["ttl"])
-        messages = store.mail(name, pending=args.pending)
-        output(args, messages, display.mail_lines(messages) if messages else ["No messages."])
+        if not store.deliver(name, lambda rows: output(args, rows, display.mail_lines(rows)), args.pending):
+            output(args, [], ["No messages."])
         return 0
     elif verb == "wait":
         return wait_for(args, store, name, presence["ttl"])
@@ -213,7 +262,7 @@ def run(args, store):
     elif verb in ("accept", "cancel", "decline"):
         result = store.resolve(name, args.id, verb)
     else:
-        result = reservations(args, store, name)
+        result = reservations(args, store, name, paths)
     output(args, result)
     return 0
 
@@ -227,17 +276,24 @@ def main(argv=None):
     args.agent = getattr(args, "agent", None)
     cwd = getattr(args, "directory", ".")
     try:
+        if args.command == "version":
+            info = doctor.versions()
+            if args.history:
+                info["releases"] = RELEASES
+            output(args, info, display.version_lines(info))
+            return 0
         if args.command in ("hook", "hooks"):
             name = args.agent or args.client
             if args.command == "hook":
                 payload = json.load(sys.stdin)
                 try:
-                    response = hooks.handle(payload, name, args.strict)
-                except ERRORS:
-                    if args.strict and isinstance(payload, dict) and payload.get("hook_event_name") == "PreToolUse":
-                        response = hooks.denial("Sidetalk could not verify reservations.")
+                    response = hooks.handle(payload, name, args.strict, args.client, args.database_id)
+                except ERRORS as exc:
+                    pre = isinstance(payload, dict) and payload.get("hook_event_name") == "PreToolUse"
+                    if pre and (args.strict or isinstance(exc, Conflict)):
+                        response = hooks.denial("Sidetalk could not verify ownership. Check sidetalk doctor and the session identity.")
                     else:
-                        response = {"systemMessage": "Sidetalk unavailable. Check the session name and Git worktree."}
+                        response = {"systemMessage": "Sidetalk unavailable or offline. Check sidetalk doctor and the session name."}
                 print(json.dumps(response))
             elif args.install or args.remove:
                 output(args, hooks.configure(Project(cwd), args.client, name, args.strict, args.remove))
@@ -245,11 +301,12 @@ def main(argv=None):
                 print(json.dumps(hooks.definition(args.client, name, args.strict), indent=2))
             return 0
         args.agent = args.agent or os.environ.get("SIDETALK_AGENT")
-        with closing(Store(Project(cwd))) as store:
+        with closing(Store(Project(cwd), initialize=getattr(args, "initialize", None))) as store:
             return run(args, store)
     except KeyboardInterrupt:
         return 130
     except ERRORS as exc:
-        error = display.safe(exc)
+        error = ("Sidetalk could not complete the redacted check. Inspect doctor locally."
+                 if getattr(args, "redact", False) else display.safe(exc))
         print(json.dumps({"error": error}) if args.json else f"sidetalk: {error}", file=sys.stderr)
         return 3 if isinstance(exc, Conflict) else 2

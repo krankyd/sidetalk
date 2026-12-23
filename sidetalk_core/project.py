@@ -1,10 +1,13 @@
 """Git discovery and canonical names shared between linked worktrees."""
+from contextlib import contextmanager
+from contextvars import ContextVar
 import hashlib
 import os
 from pathlib import Path
 import re
 import stat
 import subprocess
+import time
 import unicodedata
 
 
@@ -29,13 +32,37 @@ def clean(text, limit=8000):
     return text
 
 
+_deadline = ContextVar("hook_deadline", default=None)
+
+
+@contextmanager
+def budget(seconds):
+    end = time.monotonic() + seconds
+    existing = _deadline.get()
+    token = _deadline.set(min(existing, end) if existing is not None else end)
+    try:
+        yield
+    finally:
+        _deadline.reset(token)
+
+
+def remaining(maximum):
+    end = _deadline.get()
+    if end is None:
+        return maximum
+    left = end - time.monotonic()
+    if left <= 0:
+        raise Problem("Hook deadline exceeded.")
+    return min(maximum, left)
+
+
 def git(cwd, *args, optional=False):
     # Ignore inherited repository overrides, especially when auditing a peer.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_CONFIG_NOSYSTEM"}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
     result = subprocess.run(
         ["git", "-C", str(cwd), "-c", "core.fsmonitor=false", *args],
-        capture_output=True, env=env, timeout=10
+        capture_output=True, env=env, timeout=remaining(10)
     )
     if result.returncode:
         if optional and result.returncode == 1:
@@ -63,7 +90,12 @@ class Project:
         if len(info) != 2:
             raise Problem("Use a Git worktree without line breaks in its path.")
         self.root, self.common = (Path(item).resolve() for item in info)
-        self.key = hashlib.sha256(os.fsencode(self.common)).hexdigest()
+        self.legacy_key = hashlib.sha256(os.fsencode(self.common)).hexdigest()
+        info = self.common.stat()
+        # Use the same timestamp precision with all supported Python interpreters.
+        birth = getattr(info, "st_birthtime", None)
+        identity = (self.legacy_key, info.st_dev, info.st_ino, birth)
+        self.key = hashlib.sha256(repr(identity).encode()).hexdigest()
         self.ignorecase = git(self.root, "config", "--bool", "core.ignorecase",
                               optional=True) == "true"
 
@@ -71,7 +103,7 @@ class Project:
         branch = git(self.root, "symbolic-ref", "-q", "--short", "HEAD", optional=True)
         return branch or git(self.root, "rev-parse", "--short", "HEAD")
 
-    def paths(self, values, *, resources=True):
+    def paths(self, values, *, resources=True, follow=True):
         """Exact paths only. Do not mistake a directory claim for subtree coverage."""
         result = set()
         for value in values:
@@ -84,17 +116,38 @@ class Project:
                 continue
             if any(p.casefold() == ".git" for p in Path(value).parts):
                 raise Problem("Git metadata cannot be reserved.")
-            path = (self.cwd / value).resolve()
-            try:
-                rel = path.relative_to(self.root)
-            except ValueError:
-                raise Problem(f"Outside this worktree: {value}") from None
-            if (not rel.parts or any(p.casefold() == ".git" for p in rel.parts)
-                    or not str(rel).isprintable() or path.is_dir()
-                    or str(rel).startswith("@") or any(c in str(rel) for c in "*?[")):
-                raise Problem(f"Use an exact file path without globs or a leading @: {value}")
-            key = unicodedata.normalize("NFC", rel.as_posix())
-            result.add(key.casefold() if self.ignorecase else key)
+            original = self.cwd / value
+            logical = Path(os.path.abspath(original))
+            # macOS often supplies /tmp while Git reports /private/tmp. Resolve
+            # only the prefix up to the actual root, preserving in-tree link names.
+            if not logical.is_relative_to(self.root):
+                for parent in logical.parents:
+                    if parent.resolve() == self.root:
+                        logical = self.root / logical.relative_to(parent)
+                        break
+            paths = [logical]
+            if follow:
+                try:
+                    resolved = original.resolve()
+                except (OSError, RuntimeError) as exc:
+                    raise Problem(f"Unable to resolve {value}") from exc
+                if resolved.is_symlink() or resolved.is_dir():
+                    raise Problem(f"Use an exact file path: {value}")
+                if resolved != logical:
+                    paths.append(resolved)
+            # A tracked symlink and the file it points to are distinct Git entries.
+            # The logical key remains usable after a rename, deletion or retarget.
+            for path in paths:
+                try:
+                    rel = path.relative_to(self.root)
+                except ValueError:
+                    raise Problem(f"Outside this worktree: {value}") from None
+                if (not rel.parts or any(p.casefold() == ".git" for p in rel.parts)
+                        or not str(rel).isprintable() or str(rel).startswith("@")
+                        or any(c in str(rel) for c in "*?[")):
+                    raise Problem(f"Use an exact file path without globs or a leading @: {value}")
+                key = unicodedata.normalize("NFC", rel.as_posix())
+                result.add(key.casefold() if self.ignorecase else key)
         return sorted(result)
 
     def worktrees(self):

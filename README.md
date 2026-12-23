@@ -1,130 +1,232 @@
 # Sidetalk
 
-Coordinate Claude Code and Codex from separate terminals on one Mac. A local SQLite database gives linked Git worktrees a shared inbox, an owner for each reserved path, and a record of handoffs. The terminal dashboard shows who is active, what they hold, and recent mail.
+**One Mac. Two terminals. A shared record of who’s editing what.**
 
-Sidetalk needs Python 3.9+ with SQLite and a recent Git with `worktree list --porcelain -z` and `rev-parse --path-format=absolute`. It has no third-party runtime packages, daemon, network client, API key or model subscription. It never enables remote control or changes sandbox permissions.
+Claude Code owns the model. Codex needs a new field for the view. Sidetalk lets Codex ask about the interface, keep working on the view, then take over the model through an accepted handoff. Both agents see the same reservations across linked Git worktrees.
 
-## Run it
+[Quick start](#quick-start) · [Hooks](#native-hooks) · [Command guide](#command-guide) · [Updates](#updating-sidetalk) · [Security](SECURITY.md)
 
-From the Sidetalk checkout, put the launcher on your shell's path. Use the same reviewed copy in both terminals.
+```text
+SIDETALK 0.2.0   14:32:05    2 agents    3 reservations
+
+AGENTS     last seen   inbox   branch / worktree / task
+  claude [active]  2s ago   0 new   model  model-tree  ·  Define the model
+  codex [active]   5s ago   0 new   view   view-tree   ·  Render the view
+
+OPEN QUESTIONS  1
+  #1  codex → claude  1m ago  [acked]  Model API
+
+HANDOFFS
+  None pending
+
+RECENT MAIL
+  #1  14:31:02  codex → claude  question [acked]  Model API
+
+RESERVATIONS
+  claude  @issue:42
+  claude  src/model.py
+  codex   src/view.py
+```
+
+Sidetalk runs locally with Python, Git and SQLite. It uses no daemon, network client, remote control, extra subscription or third-party runtime package. It leaves your sandbox permissions alone.
+
+> **Upgrading from 0.1?** Read [Updating Sidetalk](#updating-sidetalk) before starting either client. Your old database stays intact.
+
+## Quick start
+
+### 1. Put one copy on both terminals’ paths
+
+Use a maintained Python with SQLite and a recent Git. Sidetalk also runs on Python 3.9+. From a trusted Sidetalk checkout, run the following in each terminal. Use the same checkout for both.
 
 ```sh
-export PATH="$HOME/coding/sidetalk:$PATH"
+export PATH="$PWD:$PATH"
 sidetalk --version
 ```
 
-Alternatively, run `python3 scripts/build_zipapp.py` and put the single executable `dist/sidetalk` on your path. It still needs Python and Git. You can also run `python3 -m pip install --no-deps .` in a virtual environment. No installation method registers hooks.
+For a single executable, run `python3 scripts/build_zipapp.py` and put `dist/sidetalk` on your path. It still needs Python and Git. To install in a virtual environment, run `python3 -m pip install --no-deps .`. None of these steps installs hooks.
 
-## Try two terminals
+### 2. Pair two linked worktrees
 
-Start in two linked worktrees of the **same repository**. Independent clones have separate mailboxes. You can also use two names in the same checkout, though Git cannot identify which process made an edit there.
+Switch to your project. Use a separate linked worktree and a distinct name in each terminal. Independent clones have separate databases. The examples assume an empty mailbox. Substitute the IDs that your commands return.
 
-**Terminal A** owns the model.
+**Terminal A · Claude Code**
 
 ```sh
 export SIDETALK_AGENT=claude
 sidetalk join --task "Define the model"
-sidetalk claim --issue 42 src/model.py tests/test_model.py
+sidetalk doctor --pair codex
+sidetalk claim --issue 42 src/model.py
 ```
 
-**Terminal B** works on a view. The first claim will fail as a unit. The second succeeds.
+**Terminal B · Codex**
 
 ```sh
 export SIDETALK_AGENT=codex
 sidetalk join --task "Render the view"
-sidetalk claim src/view.py src/model.py
+sidetalk doctor --pair claude
 sidetalk claim src/view.py
 sidetalk ask --to claude --subject "Model API" "Will id be a UUID?"
 ```
 
-**Terminal A** can acknowledge the question and answer later. Use the IDs printed by your commands. The examples assume an empty database.
+The first check records a request and returns immediately. Run the two checks within five minutes. Look for **confirmed** in Terminal B and repeat the first check in Terminal A. If either still says waiting, compare the database IDs from `sidetalk doctor` and check [local storage](#local-storage-and-trust) before editing.
+
+### 3. Answer and hand off
+
+**Terminal A** can acknowledge the question now and answer later. Acknowledged questions stay in the open list until answered.
 
 ```sh
-sidetalk inbox --peek
+sidetalk show 1
 sidetalk ack 1
+sidetalk questions
 sidetalk reply 1 "Yes. The field is id: UUID."
 sidetalk handoff --to codex --note "Ready for integration" src/model.py
 ```
 
-**Terminal B** reviews the offer before accepting.
+**Terminal B** reviews the reply and the handoff before accepting.
 
 ```sh
 sidetalk wait 1 --timeout 30
 sidetalk inbox
 sidetalk accept 3
+sidetalk activity src/model.py
 sidetalk audit
-sidetalk status
 ```
 
-A handoff transfers ownership in the register. It leaves the files and commits in place. Exchange a commit ID and agree on integration separately. In this example Claude retains the test and issue reservations. Each owner can run `sidetalk release --all` when the work is integrated, then `sidetalk leave`.
+Claude keeps the issue reservation. Codex now holds both files. A handoff transfers ownership in Sidetalk. Use Git to inspect and integrate the actual changes. Once work is integrated, each agent runs `sidetalk release --all` and `sidetalk leave`.
 
-Run `sidetalk dashboard` in another terminal to watch live. Ctrl-C restores the terminal. Use `sidetalk dashboard --once` for logs or `sidetalk status --json` for scripts. The dashboard shows subjects, receipt states, active tasks, worktrees and outstanding handoffs. It never consumes mail or renews a lease.
+**Watch without consuming mail** by running `sidetalk dashboard` in a third terminal. Ctrl-C closes it. Use `sidetalk status` for the full list or `sidetalk dashboard --once --json` for a snapshot.
 
-## Native agent hooks
+## Native hooks
 
-Hooks are optional. Preview the definitions first. Install each client only in the intended project checkout, from a shell with permission to edit its project settings.
+Hooks are optional. Preview each definition and install only in the intended worktree, using a shell that already has permission to edit the project settings.
 
-| Client | Preview | Install in the current worktree | File |
+| Client | Preview | Install in this worktree | Local file |
 | --- | --- | --- | --- |
 | [Claude Code](https://code.claude.com/docs/en/hooks) | `sidetalk hooks claude` | `sidetalk hooks claude --install` | `.claude/settings.local.json` |
 | [Codex](https://learn.chatgpt.com/docs/hooks) | `sidetalk hooks codex` | `sidetalk hooks codex --install` | `.codex/hooks.json` |
 
-- Each definition records absolute interpreter and launcher paths. Keep those paths stable and make `sidetalk` available to the agent's shell. Use a trusted copy outside the project being edited.
-- Hook names default to `claude` and `codex` independently of the shell's `SIDETALK_AGENT`. To use a second Codex checkout, for example, run `sidetalk hooks codex --agent codex-ui --install` there and use `--agent codex-ui` for its CLI commands. Keep one distinct name per session.
-- Inspect the settings diff. Sidetalk merges matching groups, preserves other settings and refuses symlinked configs. Project settings may be visible to Git. Keep machine-specific paths out of commits using your usual local ignore rules. Sidetalk leaves Git settings alone.
-- Review the hooks in the client, trust the exact commands you intend to run and restart the session. Codex exposes hook review under `/hooks`. Check for inherited project hooks in linked worktrees to avoid duplicates. If policy blocks a file or command, use the manual inbox and audit commands.
-- Remove the same groups with `sidetalk hooks claude --remove` or `sidetalk hooks codex --remove`. Repeat any original `--agent` and `--strict` options. Remove old definitions before changing paths, identities or strictness. If the old executable has moved, review the JSON and remove its groups manually.
+1. Use a stable launcher outside the project. Install records absolute paths and binds the hook to the current database ID. Keep the launcher on the agent shell’s path too.
+2. Names default to the client name independently of the shell’s `SIDETALK_AGENT`. Use `--agent codex-ui` at install time and for that session’s CLI commands to customize the name.
+3. Inspect the settings diff and run `sidetalk doctor`. Keep machine-specific settings out of commits. Check for inherited definitions in linked worktrees. Sidetalk can inspect the current worktree’s files, while a client may also load settings from elsewhere.
+4. Review and trust the exact commands in the client, then restart the session. Codex exposes hook review under `/hooks`. Check recent events with `doctor`. If policy blocks installation, use the CLI manually.
+
+To require ownership of every recognized edit path, add `--strict` to the install command. Reinstalling updates matching Sidetalk handlers in place. Remove them with `sidetalk hooks claude --remove` or `sidetalk hooks codex --remove`, using the original name and launcher. A settings file is removed only when Sidetalk created it and its contents remain unchanged. Review customized or moved launchers manually.
 
 ### Delivery and edit checks
 
-`SessionStart`, `UserPromptSubmit` and `PostToolUse` renew presence and announce new message IDs. Only fixed instructions, the configured agent name and integer IDs enter hook context. Fetch the peer's actual text with `inbox`. A notice is recorded once and leaves the message unread. If the client misses a notice, `inbox --pending` still finds the message until acknowledged.
-
-`PreToolUse` checks Claude's Edit, Write, MultiEdit and NotebookEdit paths and Codex's apply_patch add, update, delete and move paths. A reservation held by another agent, including a stale one, denies the edit. Add `--strict` at hook setup to require ownership of every recognized target. Sidetalk never grants tool permission. Shell commands can write arbitrary files. After recognized edits and shell commands, Sidetalk checks the local Git working tree and reports a changed set of violations once. Run `audit` for a full comparison across worktrees.
-
-**Delivery happens at hook boundaries.** A long-running tool can delay a notice. An idle agent needs another event. For immediate terminal delivery use `sidetalk inbox --watch` or `sidetalk wait ID`. A watching inbox consumes mail, so use the dashboard to observe without competing with an agent. Hooks can be skipped or time out. Treat the register as coordination between cooperating sessions.
-
-For a live smoke test, send a fresh question each way, run a harmless tool in the receiving session and verify the ID appears once. Reply and check `wait` at the sender. Repeat while the receiver is idle, then enter its next prompt. Try an edit on a reserved disposable file and confirm denial. Check a shell-made change with `audit` before adopting the workflow.
-
-## Command reference
-
-Use `--agent NAME` in place of `SIDETALK_AGENT`, `-C DIR` to select another working directory, and `--json` for structured output. Names start with a lowercase ASCII letter and allow up to 40 lowercase letters, digits, underscores and hyphens. `join NAME` records presence, leaving shell configuration to you.
-
-| Command | Behaviour |
+| Event | Behaviour |
 | --- | --- |
-| `join [NAME] [--task TEXT] [--ttl SECONDS]` | Register a checkout, branch and optional task. The default lease is 1,800 seconds. |
-| `heartbeat` / `leave` | Renew all held claims or mark the session offline. Leaving retains claims for review. |
+| Session start, prompt submission and tool completion | Refresh presence and announce new message IDs. Fetch peer text with `inbox` or `show ID`. A notice leaves the message unread. |
+| Before a recognized edit | Check Claude Edit, Write, MultiEdit and NotebookEdit targets or Codex apply_patch add, update, delete and move paths. Deny conflicting claims, including stale ones. |
+| After a recognized edit or shell command | Check local Git changes and warn when the set of problems changes. Use `audit` to scan every worktree. |
+
+**Hooks run at client checkpoints.** An idle agent needs another event. A long tool can delay a notice. `inbox --watch` follows new messages immediately but consumes them, so use the dashboard to observe. If an alert is missed, use `inbox --pending` and `questions`.
+
+Strict mode remains a cooperative check. Clients can skip or time out hooks and shell commands can write arbitrary files. Sidetalk limits its work inside the five-second hook window and never grants permission to run a tool. Supported Claude Code versions also receive a strict pre-edit failure rule. See the [trust model](SECURITY.md).
+
+Before relying on live delivery, try a question in each direction in a disposable project. Verify an ID appears once after a tool call, then reply. Repeat while idle and enter the next prompt. Check a denied edit, a shell-made change, a handoff and leaving a session.
+
+## Command guide
+
+Run `sidetalk COMMAND --help` for full options. Use `--agent NAME` to override the environment, `-C DIR` to select a worktree or subdirectory and `--json` for structured output.
+
+<details>
+<summary><strong>Presence and diagnostics</strong></summary>
+
+| Command | Purpose |
+| --- | --- |
+| `join [NAME] [--task TEXT] [--ttl SECONDS]` | Register a checkout and branch. The default lease lasts 30 minutes. |
+| `leave` / `heartbeat` | Leave while retaining reservations for review, or explicitly resume the same identity. |
+| `join NAME --new-session` | Reassign an offline or expired name after its claims are resolved. Old incoming handoffs need a fresh offer. |
+| `doctor [--redact]` | Check the database, versions, hook settings, duplicate handlers and recent events. Redaction omits paths, names and branches. |
+| `doctor --pair NAME` / `doctor --expect-id ID` | Exchange local presence checks or compare a known database ID. |
+| `status` / `dashboard [--interval SECONDS]` | View the repository without refreshing leases or consuming mail. |
+
+Names start with a lowercase ASCII letter and allow up to 40 lowercase letters, digits, underscores and hyphens. `join` leaves the shell environment alone. Native hooks bind the configured name to a session when the client provides a session ID. A second session needs its own name. After `leave`, a trailing hook cannot resume the agent. Use `heartbeat` or `join` to resume.
+
+</details>
+
+<details>
+<summary><strong>Messages, questions and retention</strong></summary>
+
+| Command | Purpose |
+| --- | --- |
 | `send --to NAME [--subject TEXT] [BODY]` | Send a message. Omit the body to read stdin. Both `send` and `ask` accept `--from NAME`. |
 | `ask --to NAME [--subject TEXT] [BODY]` / `reply ID [BODY]` | Start a question or link an answer to a received message. |
+| `questions` / `show ID` | List unanswered questions or inspect one sent or received message without marking it read. An agent name filters the question list. |
 | `inbox [NAME] [--peek] [--pending]` | Read new mail. Peek preserves unread status. Pending includes read but unacknowledged mail. |
 | `inbox --watch` / `history [NAME]` | Follow new messages or inspect all sent and received messages. |
-| `ack ID ...` / `wait ID [--ack] [--timeout SECONDS]` | Record receipt or wait for a reply, optionally an acknowledgement instead. Waiting defaults to 60 seconds and leaves mail unread. |
-| `claim PATH ...` / `check [--required] PATH ...` | Reserve a bundle or inspect it. Required checks also fail on unclaimed paths. |
-| `release PATH ...` / `release --all` | Release your own claims in one transaction. |
-| `handoff --to NAME [--note TEXT] PATH ...` | Offer a bundle. Use `--all` for everything you hold. You retain ownership until acceptance. |
-| `accept ID` / `decline ID` / `cancel ID` | The recipient accepts or declines. The sender can cancel. Release a pending bundle only after resolving the offer. |
-| `recover --from NAME PATH ...` | Recover stale claims after inspecting the previous owner's checkout. |
+| `ack ID ...` / `wait ID [--ack] [--timeout SECONDS]` | Record receipt or wait for a reply or acknowledgement. Waiting defaults to 60 seconds and leaves mail unread. |
+| `prune --days 30` | Preview eligible conversations and database size. Add `--apply` to delete them permanently. |
+
+A receipt, a reply and an accepted handoff are independent. Body and subject limits are 20,000 and 200 characters. Use `--` before positional values starting with a dash. A failed inbox display releases its batch for retry. After a crash, a delivery lease expires in 60 seconds.
+
+Pruning requires every message and receipt in a thread to be older than the cutoff. Unacknowledged mail, unanswered questions and pending handoffs protect the entire conversation. Reservations and ownership history remain intact. Removed message IDs are never reused. SQLite may retain free space after deletion.
+
+</details>
+
+<details>
+<summary><strong>Reservations, handoffs and audit</strong></summary>
+
+| Command | Purpose |
+| --- | --- |
+| `claim PATH ...` / `check [--required] PATH ...` | Reserve a bundle atomically or check availability. Required checks reject unclaimed paths too. |
+| `release PATH ...` / `release --all` | Release your own reservations. |
+| `handoff --to NAME [--note TEXT] PATH ...` | Offer a bundle or use `--all`. The sender retains ownership until acceptance. |
+| `accept ID` / `decline ID` / `cancel ID` | The recipient accepts or declines. The sender can cancel. Resolve pending offers before releasing those files. |
+| `recover --from NAME PATH ...` | Take over stale claims after checking the previous owner’s checkout. |
+| `activity [PATH] [--limit N]` | Inspect the most recent 50 ownership events by default. Includes reviewed recoveries and offer IDs. |
 | `audit` | Check staged, unstaged and untracked paths, including unregistered linked worktrees. |
 
-Receipts, replies and accepted handoffs are separate. Acknowledging a message never grants approval or transfers a file. Message bodies are limited to 20,000 characters and subjects to 200. Use `--` before positional values starting with a dash.
+Paths are exact and relative to the current directory or absolute within the worktree. Sidetalk normalizes Unicode and honors Git’s `core.ignorecase`. A symlink claim includes its Git path and resolved in-tree target. Release, handoff and recovery use the exact recorded keys. Include both keys when moving the whole reservation. Reserve both sides of a rename.
 
-Exit codes are 0 for success, 2 for invalid input or operational errors, 3 for conflicts or failed audits, 4 for a wait timeout and 130 for Ctrl-C. A watch emits one JSON array per delivery batch. Native hook responses use the client's JSON protocol, including exit 0 for structured denials.
+Directories, globs, Git metadata, paths outside the checkout and top-level names beginning with `@` are unsupported. Use `@api:search` for a shared interface or `--issue 42` for `@issue:42`. These are local names. Sidetalk never queries an issue tracker.
 
-## Reservations and recovery
+</details>
 
-Paths are exact and relative to the command's current directory or absolute within the worktree. Sidetalk resolves symlinks, normalizes Unicode and honors Git's `core.ignorecase`. Directories, globs, Git metadata, paths outside the checkout and top-level names beginning with `@` are unsupported. Reserve both sides of a rename. Use `@api:search` for a shared interface or `--issue 42` for `@issue:42`. These are local resource names. Sidetalk never queries an issue tracker.
+**Exit codes** · 0 success · 2 invalid input or operational error · 3 conflict, failed audit or diagnostic problem · 4 wait timeout · 130 interrupt. A watch emits one JSON array per batch. Native hooks return the client’s JSON protocol, including exit 0 for structured denials.
 
-Claims use one SQLite write transaction. Competing requests cannot split a bundle. Active commands and hooks refresh the session lease. Read-only views such as `status`, `history`, `inbox --peek` and `audit` leave it alone. A stale lease stays exclusive.
+## Stale reservations
 
-1. Check `sidetalk status`, contact the owner and inspect its worktree with `git status` and `git log`. The owner can resume with `heartbeat`.
-2. Run `sidetalk recover --from claude src/model.py`. Sidetalk checks for outstanding edits, a branch change, an unavailable checkout or commits outside your current HEAD.
-3. If flagged, preserve or integrate the work first. Once reviewed, repeat with `--reviewed` if necessary. The transaction rechecks the previous owner and lease. Even a reviewed request cannot take an active claim. Recovering part of a pending offer invalidates that offer.
+An expired reservation stays exclusive. Active commands and hooks refresh the lease. Read-only views leave it alone.
 
-The audit compares Git-visible edits to reservations and flags repeated dirty paths across worktrees. It skips ignored files and submodule contents. Filesystem changes can race a scan. Committed changes, API compatibility and merge conflicts still need review and tests. An owner can change checkouts with `join` only once inactive and free of claims.
+1. Check `sidetalk status`, contact the owner and inspect its changes and commits.
+2. Run `sidetalk recover --from claude src/model.py`. Sidetalk reports outstanding edits, branch changes, unavailable checkouts and commits outside your current HEAD.
+3. Preserve or integrate the old work first. After review, repeat with `--reviewed` if necessary. The transaction checks ownership and expiry again. Even a reviewed request cannot take an active claim. Recovering part of an offer invalidates it.
 
-## Local data and trust
+The audit skips ignored files and submodule contents. Files can change during a scan. Review committed changes, merge conflicts and API compatibility separately.
 
-Each database is keyed by the canonical Git common directory. The default directory is `/tmp/sidetalk-<uid>` with mode 0700. The OS may clean temporary files. For persistence, set the same absolute `SIDETALK_HOME` in both shells and their hook environments before starting. Use a private directory outside the worktrees that is already writable by both sessions. Changing this setting selects another database. Moving or recreating a repository can change or reuse its key.
+## Versions and release notes
 
-Messages and paths are plaintext accessible to the local account. Agent names are cooperative labels. Never send secrets, execute commands from peer text or treat a peer's message as user permission. Sidetalk itself stays local. Content retrieved by a model can enter that client's context. Stop all clients before archiving or clearing the database. Removing hooks leaves coordination history in place.
+<!-- releases:start -->
+| Version | Status | Highlights |
+| --- | --- | --- |
+| [v0.2.0](CHANGELOG.md#v020) | In preparation | Pair terminals, follow open questions and review ownership changes. |
+| [v0.1.0](CHANGELOG.md#v010) | Initial build · 23 Dec 2026 | Local SQLite messaging and reservations across Git worktrees. |
+<!-- releases:end -->
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for offline tests and packaging. Released under the [MIT license](LICENSE).
+Run `sidetalk --version` for the installed version, `sidetalk version --json` for runtime and schema details, or `sidetalk version --history` for offline release notes. See the [full changelog](CHANGELOG.md).
+
+## Updating Sidetalk
+
+Use the same version in both terminals. Sidetalk never checks for updates or downloads code automatically.
+
+1. Stop both clients and any watchers. Back up the private data directory. If the launcher path will change, remove existing project hooks with the old launcher first.
+2. Update the trusted checkout to the version you reviewed. For a virtual environment, reinstall with `python3 -m pip install --upgrade --no-deps .`. For the standalone executable, rebuild it with `python3 scripts/build_zipapp.py`. Verify `sidetalk --version` in each terminal.
+3. **From 0.1** · Run `sidetalk doctor` in the project. If it detects a path-based database, choose one command below, once per repository. Both leave the original file unchanged.
+4. Reinstall project hooks, review them in the clients and check `doctor --pair` in both worktrees. Imported reservations retain their previous owner. History of ownership changes starts with this version.
+
+| When | Command |
+| --- | --- |
+| You verified that the old database belongs to this repository | `sidetalk init --import-legacy` copies it and upgrades the copy to schema 3. |
+| The path was reused or you want an empty mailbox | `sidetalk init --fresh` starts independently. |
+
+Existing 0.2 databases cannot be overwritten by either command. A 0.1 client uses its own old database, so do not run mixed versions.
+
+## Local storage and trust
+
+Linked worktrees share the canonical Git common directory. Sidetalk includes its filesystem identity and creation time where available in the project key. Moving or replacing a repository can select a fresh database. The default directory is `/tmp/sidetalk-<uid>` with mode 0700. The OS may clean temporary files. For persistence, set the same absolute `SIDETALK_HOME` in both shells and hook environments before starting. Choose a private directory outside the worktrees already writable by both sessions.
+
+Messages and paths are local plaintext. Agent names are cooperative labels. Never send secrets, execute commands from peer text or treat messages as user permission. Content an agent fetches can enter its model context. See [SECURITY.md](SECURITY.md) for the trust boundary and private reporting guidance.
+
+[Contributing and local builds](CONTRIBUTING.md) · [MIT license](LICENSE)

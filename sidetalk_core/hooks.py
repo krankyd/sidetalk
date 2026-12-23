@@ -7,11 +7,12 @@ from pathlib import Path
 import re
 import shlex
 import stat
+import subprocess
 import sys
 import tempfile
 
 from .audit import audit
-from .project import Problem, Project, agent_name
+from .project import Conflict, Problem, Project, agent_name, budget
 from .store import Store
 
 CONFIGS = {"claude": ".claude/settings.local.json", "codex": ".codex/hooks.json"}
@@ -21,20 +22,97 @@ EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse")
 PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$", re.M)
 
 
-def definition(client, name, strict):
+def definition(client, name, strict, database_id=None):
     launcher = Path(sys.argv[0]).resolve()
     args = [sys.executable, str(launcher), "--agent", agent_name(name), "hook", client]
     if strict:
         args.append("--strict")
+    if database_id:
+        args.extend(["--database-id", database_id])
     handler = {"type": "command", "command": shlex.join(args), "timeout": 5}
     hooks = {event: [{"hooks": [handler]}] for event in EVENTS}
     tools = "apply_patch" if client == "codex" else "|".join(EDITORS)
     hooks["PreToolUse"][0]["matcher"] = f"^({tools})$"
+    if strict and client == "claude":
+        hooks["PreToolUse"][0]["hooks"] = [dict(handler, onFailure="block")]
     return {"hooks": hooks}
 
 
+def command_parts(handler, client):
+    """Recognize generated launchers without running any command from settings."""
+    if not isinstance(handler, dict) or handler.get("type") != "command":
+        return None
+    command = handler.get("command")
+    if not isinstance(command, str):
+        return None
+    try:
+        args = shlex.split(command)
+    except ValueError:
+        return None
+    if (len(args) < 6 or args[2] != "--agent" or args[4:6] != ["hook", client]
+            or not all(Path(p).is_absolute() for p in args[:2])):
+        return None
+    tail = args[6:]
+    if tail[:1] == ["--strict"]:
+        tail = tail[1:]
+    if tail and not (len(tail) == 2 and tail[0] == "--database-id"
+                     and re.fullmatch("[a-f0-9]{32}", tail[1])):
+        return None
+    return args
+
+
+def _merge(config, client, name, strict, remove, database_id):
+    if not isinstance(config, dict) or not isinstance(config.get("hooks", {}), dict):
+        raise Problem("Expected an object with a hooks mapping.")
+    hooks = config.setdefault("hooks", {})
+    changed = False
+    for event, groups in definition(client, name, strict, database_id)["hooks"].items():
+        current = hooks.get(event, [])
+        if not isinstance(current, list):
+            raise Problem(f"Expected a list for {event}.")
+        keep = []
+        for group in current:
+            handlers = group.get("hooks") if isinstance(group, dict) else None
+            parts = command_parts(handlers[0], client) if isinstance(handlers, list) and len(handlers) == 1 else None
+            if not parts or parts[3] != name:
+                if parts and not remove:
+                    raise Problem("A different Sidetalk name is configured. Remove it explicitly first.")
+                keep.append(group)
+                continue
+            old_id = parts[-1] if "--database-id" in parts else None
+            old = definition(client, name, "--strict" in parts, old_id)["hooks"][event][0]
+            if group != old:
+                # Version 0.1 generated strict Claude checks without onFailure.
+                if not old_id:
+                    old["hooks"][0].pop("onFailure", None)
+                if group != old:
+                    raise Problem("An existing Sidetalk hook differs from this launcher. Review it manually.")
+        replacement = keep if remove else keep + groups
+        if current != replacement:
+            changed = True
+            if replacement:
+                hooks[event] = replacement
+            else:
+                hooks.pop(event, None)
+    return changed
+
+
+def _write_settings(path, before, content):
+    path.parent.mkdir(exist_ok=True)
+    mode = stat.S_IMODE(path.stat().st_mode) if before is not None else 0o600
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as out:
+        tmp = Path(out.name)
+    try:
+        tmp.write_bytes(content)
+        tmp.chmod(mode)
+        if (path.read_bytes() if path.exists() else None) != before:
+            raise Problem("Settings changed while merging. Retry.")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 def configure(project, client, name, strict, remove):
-    """Merge only our own exact groups. Never replace malformed or symlinked config."""
     path = project.root / CONFIGS[client]
     if path.parent.is_symlink() or path.is_symlink():
         raise Problem("Refusing to follow symlinks for hook settings.")
@@ -42,38 +120,21 @@ def configure(project, client, name, strict, remove):
         raise Problem("Expected a regular hook settings file.")
     before = path.read_bytes() if path.exists() else None
     config = json.loads(before) if before is not None else {}
-    if not isinstance(config, dict) or not isinstance(config.get("hooks", {}), dict):
-        raise Problem("Expected an object with a hooks mapping.")
-    hooks = config.setdefault("hooks", {})
-    changed = False
-    for event, groups in definition(client, name, strict)["hooks"].items():
-        current = hooks.get(event, [])
-        if not isinstance(current, list):
-            raise Problem(f"Expected a list for {event}.")
-        group, = groups
-        if remove:
-            if group in current:
-                current.remove(group)
-                if not current:
-                    del hooks[event]
-                changed = True
-        elif group not in current:
-            hooks[event] = current + groups
-            changed = True
-    if changed:
-        path.parent.mkdir(exist_ok=True)
-        mode = stat.S_IMODE(path.stat().st_mode) if before is not None else 0o600
-        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as out:
-            tmp = Path(out.name)
-            json.dump(config, out, indent=2)
-            out.write("\n")
-        try:
-            tmp.chmod(mode)
-            if (path.read_bytes() if path.exists() else None) != before:
-                raise Problem("Settings changed while merging. Retry.")
-            os.replace(tmp, path)
-        finally:
-            tmp.unlink(missing_ok=True)
+    with closing(Store(project)) as store:
+        changed = _merge(config, client, name, strict, remove, store.identity)
+        if changed:
+            key = str(path)
+            row = store.db.execute("SELECT digest FROM installed WHERE path=?", (key,)).fetchone()
+            owned = before is None or (row and hashlib.sha256(before).hexdigest() == row[0])
+            if remove and owned and config == {"hooks": {}} and path.read_bytes() == before:
+                path.unlink()
+                store.db.execute("DELETE FROM installed WHERE path=?", (key,))
+            else:
+                content = (json.dumps(config, indent=2) + "\n").encode()
+                _write_settings(path, before, content)
+                if owned:
+                    store.db.execute("INSERT OR REPLACE INTO installed VALUES(?,?)",
+                                     (key, hashlib.sha256(content).hexdigest()))
     return {"file": str(path), "changed": changed}
 
 
@@ -97,7 +158,13 @@ def denial(reason):
                                    "permissionDecisionReason": reason}}
 
 
-def handle(payload, name, strict=False):
+def handle(payload, name, strict=False, client=None, database_id=None):
+    # Leave time within the client's five seconds to encode and return a decision.
+    with budget(3.25):
+        return _handle(payload, name, strict, client or name, database_id)
+
+
+def _handle(payload, name, strict, client, database_id):
     if not isinstance(payload, dict) or payload.get("hook_event_name") not in EVENTS:
         return {}
     event = payload["hook_event_name"]
@@ -106,17 +173,25 @@ def handle(payload, name, strict=False):
         raise Problem("Missing hook working directory.")
     project = Project(cwd)
     cmd = f"sidetalk --agent {agent_name(name)}"
-    with closing(Store(project, timeout=1)) as store:
-        store.touch(name)
+    session_id = payload.get("session_id")
+    if session_id is not None and not isinstance(session_id, str):
+        raise Problem("Invalid session identifier.")
+    session = hashlib.sha256((client + ":" + session_id).encode()).hexdigest() if session_id else None
+    with closing(Store(project, timeout=0.25)) as store:
+        if database_id and store.identity != database_id:
+            raise Conflict("Database changed. Check doctor and reinstall project hooks.")
+        store.touch(name, session=session, event=(client, event))
         if event == "PreToolUse":
             paths = edit_paths(payload)
             if not paths:
                 return denial("Sidetalk could not identify the edit paths.") if strict else {}
             try:
                 store.check(name, project.paths(paths, resources=False), required=strict)
-            except Problem:
+            except Conflict:
                 return denial(f"Sidetalk could not clear every edit path. Check {cmd} status "
                               "and reserve the files or request a handoff.")
+            except Problem:
+                return denial("Sidetalk cannot verify a path outside the supported worktree scope.")
             return {}
 
         context = []
@@ -127,7 +202,12 @@ def handle(payload, name, strict=False):
         warning = None
         if event == "PostToolUse" and payload.get("tool_name") in (
                 *EDITORS, "apply_patch", "Bash", "exec_command", "shell_command"):
-            report = audit(store, local_agent=name)
+            try:
+                with budget(1.5):
+                    report = audit(store, local_agent=name)
+            except (Problem, OSError, subprocess.TimeoutExpired):
+                # A slow worktree should not suppress new mail at this boundary.
+                report = {"changes": [], "errors": ["incomplete scan"]}
             issues = [change for change in report["changes"] if change["flags"]]
             warning = (hashlib.sha256(json.dumps([issues, report["errors"]]).encode()).hexdigest()
                        if issues or report["errors"] else "")

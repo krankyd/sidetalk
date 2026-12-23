@@ -22,7 +22,7 @@ class Worktrees(Repository):
         local = Project(nested)
         self.assertEqual(local.key, Project(self.right).key)
         self.assertEqual(local.paths(["alias", "../shared.txt", "re\u0301sume\u0301.TXT"]),
-                         ["shared.txt", "src/résumé.txt"])
+                         ["shared.txt", "src/alias", "src/résumé.txt"])
         for bad in ("..", "../.git/config", "*.py", "../../outside", "outside/path",
                     "@invalid token", "line\nbreak", "../@issue:1"):
             with self.subTest(bad=bad), self.assertRaises(Problem):
