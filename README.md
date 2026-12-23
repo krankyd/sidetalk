@@ -36,7 +36,7 @@ Sidetalk runs locally with Python, Git and SQLite. It uses no daemon, network cl
 
 ### 1. Put one copy on both terminals’ paths
 
-Use a maintained Python with SQLite and a recent Git. Sidetalk also runs on Python 3.9+. From a trusted Sidetalk checkout, run the following in each terminal. Use the same checkout for both.
+Use a maintained Python with SQLite and a recent Git. Sidetalk also runs on Python 3.9+. Version 0.2.1 is tested on macOS only. **Linux is untested.** From a trusted Sidetalk checkout, run the following in each terminal. Use the same checkout for both.
 
 ```sh
 export PATH="$PWD:$PATH"

@@ -42,6 +42,6 @@ python3 scripts/build_release.py
 (cd dist && shasum -a 256 -c sidetalk-0.2.1-SHA256SUMS)
 ```
 
-The build produces a versioned executable Python archive, source distribution, wheel and checksums. It compares package contents with the sources, license and version. Check the wheel in a clean virtual environment and the standalone executable in another worktree. Rehearse upgrades with a copy of the previous version’s data. Review the package manifest, run the two-client smoke test and repeat the tests on each supported system, including Linux, before publishing.
+The build produces a versioned executable Python archive, source distribution, wheel and checksums. It compares package contents with the sources, license and version. Check the wheel in a clean virtual environment and the standalone executable in another worktree. Rehearse upgrades with a copy of the previous version’s data. Review the package manifest, run the two-client smoke test and repeat the tests on macOS before publishing. Linux is currently untested. If you run the suite there, update the README with the result.
 
 All checks run locally. This project does not use GitHub Actions, so run the commands above before merging a pull request. Test with the oldest supported Python, 3.9, as well as a current version. The scripts never publish releases, upload packages, install global hooks or change repository visibility. Keep build outputs under `dist/` out of Git.

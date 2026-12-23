@@ -21,6 +21,7 @@ RELEASES = (
             "Audit skips linked worktrees nested inside another checkout.",
             "Inbox reads are limited to 20 messages or about 40,000 characters, with unread mail first.",
             "Label peer text as untrusted, warn about unknown recipients and mark hook previews as unbound.",
+            "Tested on macOS with Python 3.9 and 3.14. Linux is untested.",
             "Doctor reports temporary storage. SECURITY.md adds operating guidelines and known limits.",
         ),
         "upgrade": "Reinstall hooks from a launcher and Python outside every worktree. The database schema "
