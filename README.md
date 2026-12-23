@@ -36,7 +36,7 @@ Sidetalk runs locally with Python, Git and SQLite. It uses no daemon, network cl
 
 ### 1. Put one copy on both terminals’ paths
 
-Use a maintained Python with SQLite and a recent Git. Sidetalk also runs on Python 3.9+. Version 0.2.2 is tested on macOS and on Rocky Linux 10 with XFS. On Linux, the Codex hooks and other filesystems, such as ext4 and Btrfs, are untested. Do not use 0.2.1 on Linux, because a new repository can inherit messages and claims from a deleted one. From a trusted Sidetalk checkout, run the following in each terminal. Use the same checkout for both.
+Use a maintained Python with SQLite and a recent Git. Sidetalk also runs on Python 3.9+. Version 0.2.2 is tested on macOS and on Rocky Linux 10 with XFS, including the hooks with real Claude Code and Codex sessions. Other Linux filesystems, such as ext4 and Btrfs, are untested. Do not use 0.2.1 on Linux, because a new repository can inherit messages and claims from a deleted one. From a trusted Sidetalk checkout, run the following in each terminal. Use the same checkout for both.
 
 ```sh
 export PATH="$PWD:$PATH"
