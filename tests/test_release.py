@@ -250,6 +250,7 @@ class HookLifecycle(Repository):
             response = subprocess.run(shlex.split(handler["command"]), input=json.dumps(data), text=True,
                                       cwd=self.left, check=True, capture_output=True)
             self.assertIn("deny", response.stdout)
+            self.assertIn("SIDETALK_HOME differs", response.stdout)
             self.call(self.left, "doctor", code=3)
         self.call(self.left, "hooks", "claude", "--remove")
         self.assertFalse(path.exists())

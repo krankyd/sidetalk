@@ -11,7 +11,7 @@ import time
 
 from . import RELEASES, __version__, display, doctor, hooks
 from .audit import audit
-from .project import Conflict, Problem, Project, agent_name
+from .project import Conflict, Guidance, Problem, Project, agent_name
 from .store import Store
 
 
@@ -290,10 +290,13 @@ def main(argv=None):
                     response = hooks.handle(payload, name, args.strict, args.client, args.database_id)
                 except ERRORS as exc:
                     pre = isinstance(payload, dict) and payload.get("hook_event_name") == "PreToolUse"
+                    advice = str(exc) if isinstance(exc, Guidance) else None
                     if pre and (args.strict or isinstance(exc, Conflict)):
-                        response = hooks.denial("Sidetalk could not verify ownership. Check sidetalk doctor and the session identity.")
+                        response = hooks.denial(advice or "Sidetalk could not verify ownership. "
+                                                "Check sidetalk doctor and the session identity.")
                     else:
-                        response = {"systemMessage": "Sidetalk unavailable or offline. Check sidetalk doctor and the session name."}
+                        response = {"systemMessage": advice or "Sidetalk unavailable or offline. "
+                                    "Check sidetalk doctor and the session name."}
                 print(json.dumps(response))
             elif args.install or args.remove:
                 output(args, hooks.configure(Project(cwd), args.client, name, args.strict, args.remove))

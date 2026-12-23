@@ -7,7 +7,7 @@ Claude Code owns the model. Codex needs a new field for the view. Sidetalk lets 
 [Quick start](#quick-start) · [Hooks](#native-hooks) · [Command guide](#command-guide) · [Updates](#updating-sidetalk) · [Security](SECURITY.md)
 
 ```text
-SIDETALK 0.2.0   14:32:05    2 agents    3 reservations
+SIDETALK 0.2.1   14:32:05    2 agents    3 reservations
 
 AGENTS     last seen   inbox   branch / worktree / task
   claude [active]  2s ago   0 new   model  model-tree  ·  Define the model
@@ -105,7 +105,7 @@ Hooks are optional. Preview each definition and install only in the intended wor
 | [Claude Code](https://code.claude.com/docs/en/hooks) | `sidetalk hooks claude` | `sidetalk hooks claude --install` | `.claude/settings.local.json` |
 | [Codex](https://learn.chatgpt.com/docs/hooks) | `sidetalk hooks codex` | `sidetalk hooks codex --install` | `.codex/hooks.json` |
 
-1. Use a stable launcher outside the project. Install records absolute paths and binds the hook to the current database ID. Keep the launcher on the agent shell’s path too.
+1. Use a launcher and Python outside every linked worktree. Install refuses anything inside the project, because an agent could edit it. Install records absolute paths and binds the hook to the current database ID. Keep the launcher on the agent shell’s path too.
 2. Names default to the client name independently of the shell’s `SIDETALK_AGENT`. Use `--agent codex-ui` at install time and for that session’s CLI commands to customize the name.
 3. Inspect the settings diff and run `sidetalk doctor`. Keep machine-specific settings out of commits. Check for inherited definitions in linked worktrees. Sidetalk can inspect the current worktree’s files, while a client may also load settings from elsewhere.
 4. Review and trust the exact commands in the client, then restart the session. Codex exposes hook review under `/hooks`. Check recent events with `doctor`. If policy blocks installation, use the CLI manually.
@@ -144,6 +144,8 @@ Run `sidetalk COMMAND --help` for full options. Use `--agent NAME` to override t
 
 Names start with a lowercase ASCII letter and allow up to 40 lowercase letters, digits, underscores and hyphens. `join` leaves the shell environment alone. Native hooks bind the configured name to a session when the client provides a session ID. A second session needs its own name. After `leave`, a trailing hook cannot resume the agent. Use `heartbeat` or `join` to resume.
 
+A restarted or cleared client may have a new session ID. After the lease expires, it takes over the same name and checkout and keeps the claims. Before then, edits are denied. If the earlier session has ended, run `sidetalk --agent NAME leave`, then `sidetalk --agent NAME join`.
+
 </details>
 
 <details>
@@ -180,7 +182,7 @@ Pruning requires every message and receipt in a thread to be older than the cuto
 
 Paths are exact and relative to the current directory or absolute within the worktree. Sidetalk normalizes Unicode and honors Git’s `core.ignorecase`. A symlink claim includes its Git path and resolved in-tree target. Release, handoff and recovery use the exact recorded keys. Include both keys when moving the whole reservation. Reserve both sides of a rename.
 
-Directories, globs, Git metadata, paths outside the checkout and top-level names beginning with `@` are unsupported. Use `@api:search` for a shared interface or `--issue 42` for `@issue:42`. These are local names. Sidetalk never queries an issue tracker.
+Square brackets are literal, so `app/[id]/page.tsx` works when quoted in the shell. Directories, `*` and `?` globs, Git metadata, paths outside the checkout and top-level names beginning with `@` are unsupported. Use `@api:search` for a shared interface or `--issue 42` for `@issue:42`. These are local names. Sidetalk never queries an issue tracker.
 
 </details>
 
@@ -194,14 +196,15 @@ An expired reservation stays exclusive. Active commands and hooks refresh the le
 2. Run `sidetalk recover --from claude src/model.py`. Sidetalk reports outstanding edits, branch changes, unavailable checkouts and commits outside your current HEAD.
 3. Preserve or integrate the old work first. After review, repeat with `--reviewed` if necessary. The transaction checks ownership and expiry again. Even a reviewed request cannot take an active claim. Recovering part of an offer invalidates it.
 
-The audit skips ignored files and submodule contents. Files can change during a scan. Review committed changes, merge conflicts and API compatibility separately.
+The audit skips ignored files and submodule contents. It disables Git filters, so a touched Git LFS file may appear changed. Files can change during a scan. Review committed changes, merge conflicts and API compatibility separately.
 
 ## Versions and release notes
 
 <!-- releases:start -->
 | Version | Status | Highlights |
 | --- | --- | --- |
-| [v0.2.0](CHANGELOG.md#v020) | In preparation | Pair terminals, follow open questions and review ownership changes. |
+| [v0.2.1](CHANGELOG.md#v021) | In preparation | Harden hooks against project-controlled code and remove edit lockouts. |
+| [v0.2.0](CHANGELOG.md#v020) | Not released · superseded by 0.2.1 | Pair terminals, follow open questions and review ownership changes. |
 | [v0.1.0](CHANGELOG.md#v010) | Initial build · 23 Dec 2026 | Local SQLite messaging and reservations across Git worktrees. |
 <!-- releases:end -->
 
@@ -225,7 +228,7 @@ Existing 0.2 databases cannot be overwritten by either command. A 0.1 client use
 
 ## Local storage and trust
 
-Linked worktrees share the canonical Git common directory. Sidetalk includes its filesystem identity and creation time where available in the project key. Moving or replacing a repository can select a fresh database. The default directory is `/tmp/sidetalk-<uid>` with mode 0700. The OS may clean temporary files. For persistence, set the same absolute `SIDETALK_HOME` in both shells and hook environments before starting. Choose a private directory outside the worktrees already writable by both sessions.
+Linked worktrees share the canonical Git common directory. Sidetalk includes its filesystem identity and creation time where available in the project key. Moving or replacing a repository can select a fresh database. The default directory is `/tmp/sidetalk-<uid>` with mode 0700. The OS may clean temporary files, which removes all messages and claims. Hooks then warn in default mode and deny edits in strict mode until you reinstall them. For persistence, set the same absolute `SIDETALK_HOME` in both shells and hook environments before starting. Choose a private directory outside the worktrees already writable by both sessions.
 
 Messages and paths are local plaintext. Agent names are cooperative labels. Never send secrets, execute commands from peer text or treat messages as user permission. Content an agent fetches can enter its model context. See [SECURITY.md](SECURITY.md) for the trust boundary and private reporting guidance.
 

@@ -14,6 +14,7 @@ Tests create temporary Git repositories, linked worktrees and private SQLite fil
 - Use the common Git directory for project identity and normalized repo-relative keys for claims. Keep Git subprocesses outside write transactions.
 - Validate all members of an operation before changing ownership. Test rollback, races and a stale owner returning during recovery.
 - Hook context must exclude peer-controlled text, filenames and tool output. Only send fixed guidance, configured names and numeric message IDs. Never send an allow decision.
+- Never run repository-configured programs during a scan. Hooks may execute outside the client sandbox.
 - Keep generated project hooks opt-in. Preserve other handlers and configuration.
 - Add a regression test for fixes. Include example CLI invocations and any schema or upgrade effects with a change.
 
@@ -35,10 +36,10 @@ Use semantic versioning. Increment the patch number for compatible fixes, the mi
 3. Run the commands below from a clean, reviewed checkout. Set the intended tag to match the version. The check only compares strings and never creates a Git tag.
 
 ```sh
-python3 scripts/check_release.py --tag v0.2.0
+python3 scripts/check_release.py --tag v0.2.1
 python3 -m unittest discover -v
 python3 scripts/build_release.py
-(cd dist && shasum -a 256 -c sidetalk-0.2.0-SHA256SUMS)
+(cd dist && shasum -a 256 -c sidetalk-0.2.1-SHA256SUMS)
 ```
 
 The build produces a versioned executable Python archive, source distribution, wheel and checksums. It compares package contents with the sources, license and version. Check the wheel in a clean virtual environment and the standalone executable in another worktree. Rehearse upgrades with a copy of the previous version’s data. Review the package manifest, run the two-client smoke test and check CI before publishing.

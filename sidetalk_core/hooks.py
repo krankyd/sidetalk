@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 from .audit import audit
-from .project import Conflict, Problem, Project, agent_name, budget
+from .project import Conflict, Guidance, Problem, Project, agent_name, budget
 from .store import Store
 
 CONFIGS = {"claude": ".claude/settings.local.json", "codex": ".codex/hooks.json"}
@@ -36,6 +36,27 @@ def definition(client, name, strict, database_id=None):
     if strict and client == "claude":
         hooks["PreToolUse"][0]["hooks"] = [dict(handler, onFailure="block")]
     return {"hooks": hooks}
+
+
+def inside_worktree(project, paths):
+    """Find code that an agent working in any linked checkout could rewrite."""
+    roots = set()
+    for root in (project.root, project.common, *project.worktrees()):
+        try:
+            info = root.stat()
+            roots.add((info.st_dev, info.st_ino))
+        except OSError:
+            continue
+    for value in paths:
+        path = Path(os.path.abspath(value))
+        for parent in {*path.parents, *path.resolve().parents}:
+            try:
+                info = parent.stat()
+            except OSError:
+                continue
+            if (info.st_dev, info.st_ino) in roots:
+                return True
+    return False
 
 
 def command_parts(handler, client):
@@ -113,6 +134,9 @@ def _write_settings(path, before, content):
 
 
 def configure(project, client, name, strict, remove):
+    if not remove and inside_worktree(project, (sys.executable, sys.argv[0], __file__)):
+        raise Problem("Sidetalk or its Python is inside this project, where agents can edit it. "
+                      "Install hooks with a launcher and Python outside every worktree.")
     path = project.root / CONFIGS[client]
     if path.parent.is_symlink() or path.is_symlink():
         raise Problem("Refusing to follow symlinks for hook settings.")
@@ -178,13 +202,21 @@ def _handle(payload, name, strict, client, database_id):
         raise Problem("Invalid session identifier.")
     session = hashlib.sha256((client + ":" + session_id).encode()).hexdigest() if session_id else None
     with closing(Store(project, timeout=0.25)) as store:
+        notice = {}
         if database_id and store.identity != database_id:
-            raise Conflict("Database changed. Check doctor and reinstall project hooks.")
-        store.touch(name, session=session, event=(client, event))
+            text = ("Sidetalk state was replaced or SIDETALK_HOME differs, so earlier reservations are "
+                    f"not visible. Check sidetalk doctor, run sidetalk --agent {name} hooks {client} "
+                    "--install with the original options, then claim files again.")
+            if strict or event != "PreToolUse":
+                raise Guidance(text)
+            # Default mode still checks the claims it can see, but lost state cannot block all edits.
+            notice = {"systemMessage": text}
+        else:
+            store.touch(name, session=session, event=(client, event))
         if event == "PreToolUse":
             paths = edit_paths(payload)
             if not paths:
-                return denial("Sidetalk could not identify the edit paths.") if strict else {}
+                return denial("Sidetalk could not identify the edit paths.") if strict else notice
             try:
                 store.check(name, project.paths(paths, resources=False), required=strict)
             except Conflict:
@@ -192,7 +224,7 @@ def _handle(payload, name, strict, client, database_id):
                               "and reserve the files or request a handoff.")
             except Problem:
                 return denial("Sidetalk cannot verify a path outside the supported worktree scope.")
-            return {}
+            return notice
 
         context = []
         if event == "SessionStart":

@@ -6,7 +6,7 @@ import uuid
 
 from . import SCHEMA_VERSION
 from .activity import Activity, validate_id
-from .project import Conflict, Problem, agent_name, clean, remaining
+from .project import Conflict, Guidance, Problem, agent_name, clean, remaining
 from .upgrade import database_path
 from .audit import recovery_risks
 
@@ -136,10 +136,21 @@ class Store(Activity):
                     self.db.execute("DELETE FROM probes WHERE agent=? OR peer=?", (name, name))
                 else:
                     if old["offline"] and not (join or resume):
-                        raise Conflict("Agent is offline. Explicitly join or heartbeat to resume.")
+                        raise Guidance("Agent is offline. To resume, run "
+                                       f"sidetalk --agent {name} join in this worktree.")
                     if event and old["session"] and session != old["session"]:
-                        raise Conflict("A different session owns this identity. Use another name.")
-                    session = session or old["session"]
+                        if not stale(old, now):
+                            raise Guidance(
+                                f"Another session is using {name}. If it has ended, run sidetalk "
+                                f"--agent {name} leave, then sidetalk --agent {name} join. "
+                                "Its reservations are kept. Otherwise use a distinct name.")
+                        # Same name and checkout after expiry. Old offers need a fresh review.
+                        self._retire_offers(name, now)
+                    elif join and stale(old, now):
+                        # An explicit join lets the next native session bind to this name.
+                        session = None
+                    else:
+                        session = session or old["session"]
                     if task is None:
                         task = old["task"]
                     if ttl is None:

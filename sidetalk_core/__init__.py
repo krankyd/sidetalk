@@ -1,5 +1,5 @@
 """Local coordination for Git worktrees."""
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 SCHEMA_VERSION = 3
 
 # Newest first. The package, CLI and generated release notes share this data.
@@ -7,6 +7,24 @@ RELEASES = (
     {
         "version": __version__,
         "status": "In preparation",
+        "summary": "Harden hooks against project-controlled code and remove edit lockouts.",
+        "notes": (
+            "Security: scans no longer run Git clean or process filters configured by a repository.",
+            "Security: refuse to install hooks when Sidetalk or its Python is inside a linked worktree. "
+            "Doctor flags existing ones.",
+            "A new client session can take over its own name after the lease expires, keeping its claims. "
+            "Before expiry, the denial explains how to leave and join.",
+            "Lost or replaced state now warns in default mode instead of blocking every edit. "
+            "Strict mode still denies.",
+            "Accept literal square brackets in paths, such as app/[id]/page.tsx.",
+            "Doctor reports temporary storage. SECURITY.md adds operating guidelines and known limits.",
+        ),
+        "upgrade": "Reinstall hooks from a launcher and Python outside every worktree. The database schema "
+                   "is unchanged. With filters disabled, a touched Git LFS file may appear changed in audit.",
+    },
+    {
+        "version": "0.2.0",
+        "status": "Not released · superseded by 0.2.1",
         "summary": "Pair terminals, follow open questions and review ownership changes.",
         "notes": (
             "Check hook configuration, runtime versions and shared state with doctor.",

@@ -19,6 +19,10 @@ class Conflict(Problem):
     """An ownership conflict. The caller may work on unrelated files."""
 
 
+class Guidance(Conflict):
+    """Fixed recovery advice, safe for hook output. Never include peer text or paths."""
+
+
 def agent_name(value):
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,39}", value):
         raise Problem("Use a lower-case name starting with a letter (up to 40 characters).")
@@ -56,10 +60,15 @@ def remaining(maximum):
     return min(maximum, left)
 
 
-def git(cwd, *args, optional=False):
+def git(cwd, *args, optional=False, config=()):
     # Ignore inherited repository overrides, especially when auditing a peer.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_CONFIG_NOSYSTEM"}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
+    if config:
+        # Unlike -c, these variables are unambiguous when a key contains an equals sign.
+        env["GIT_CONFIG_COUNT"] = str(len(config))
+        for i, (key, value) in enumerate(config):
+            env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
     result = subprocess.run(
         ["git", "-C", str(cwd), "-c", "core.fsmonitor=false", *args],
         capture_output=True, env=env, timeout=remaining(10)
@@ -144,8 +153,8 @@ class Project:
                     raise Problem(f"Outside this worktree: {value}") from None
                 if (not rel.parts or any(p.casefold() == ".git" for p in rel.parts)
                         or not str(rel).isprintable() or str(rel).startswith("@")
-                        or any(c in str(rel) for c in "*?[")):
-                    raise Problem(f"Use an exact file path without globs or a leading @: {value}")
+                        or any(c in str(rel) for c in "*?")):
+                    raise Problem(f"Use an exact file path without *, ? or a leading @: {value}")
                 key = unicodedata.normalize("NFC", rel.as_posix())
                 result.add(key.casefold() if self.ignorecase else key)
         return sorted(result)
@@ -157,8 +166,17 @@ class Project:
             if record and "bare" not in fields:
                 yield Path(fields[0].removeprefix("worktree ")).resolve()
 
+    def _filter_overrides(self):
+        """Git status may run configured filters. Blank them so a scan never executes one."""
+        names = git(self.root, "config", "-z", "--name-only", "--get-regexp", r"^filter\.",
+                    optional=True).split("\0")
+        drivers = {name.rpartition(".")[0] for name in names if name}
+        return [(f"{driver}.{key}", value) for driver in sorted(drivers)
+                for key, value in (("clean", ""), ("smudge", ""), ("process", ""), ("required", "false"))]
+
     def dirty(self):
         # --no-renames reports both sides of a move. -z handles spaces and quoting.
         data = git(self.root, "status", "--porcelain=v1", "-z", "--no-renames",
-                   "--untracked-files=all", "--ignore-submodules=all")
+                   "--untracked-files=all", "--ignore-submodules=all",
+                   config=self._filter_overrides())
         return [entry[3:] for entry in data.split("\0") if entry]

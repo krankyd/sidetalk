@@ -1,5 +1,6 @@
 """Local installation and shared-state checks. Never include mail or raw session IDs."""
 import json
+import os
 from pathlib import Path
 import platform
 import sqlite3
@@ -30,6 +31,7 @@ def inspect_hook(project, client, database_id):
         counts = []
         wrong_id = False
         missing = False
+        exposed = False
         for event in hooks.EVENTS:
             count = 0
             for group in groups.get(event, []):
@@ -39,6 +41,7 @@ def inspect_hook(project, client, database_id):
                         count += 1
                         names.add(parts[3])
                         missing |= not all(Path(p).is_file() for p in parts[:2])
+                        exposed |= hooks.inside_worktree(project, parts[:2])
                         wrong_id |= "--database-id" not in parts or parts[-1] != database_id
             counts.append(count)
     except (AttributeError, ValueError, TypeError, OSError):
@@ -51,6 +54,8 @@ def inspect_hook(project, client, database_id):
         state = "incomplete"
     elif missing:
         state = "missing executable"
+    elif exposed:
+        state = "launcher inside project"
     elif wrong_id:
         state = "unbound or different database"
     else:
@@ -66,6 +71,8 @@ def diagnose(store, name, pair, expected, redact):
                   database_bytes=store.path.stat().st_size,
                   integrity=store.db.execute("PRAGMA quick_check").fetchone()[0] == "ok"
                   and not store.db.execute("PRAGMA foreign_key_check").fetchone())
+    result["storage"] = ("custom" if os.environ.get("SIDETALK_HOME")
+                         else "temporary, the system may delete it. Set SIDETALK_HOME to keep it")
     problems = []
     if not result["integrity"]:
         problems.append("Database integrity check failed")

@@ -2,9 +2,24 @@
 
 Run `sidetalk version --history` for these notes offline. See the [upgrade guide](README.md#updating-sidetalk) before switching versions.
 
-## v0.2.0
+## v0.2.1
 
 **In preparation**
+
+Harden hooks against project-controlled code and remove edit lockouts.
+
+- Security: scans no longer run Git clean or process filters configured by a repository.
+- Security: refuse to install hooks when Sidetalk or its Python is inside a linked worktree. Doctor flags existing ones.
+- A new client session can take over its own name after the lease expires, keeping its claims. Before expiry, the denial explains how to leave and join.
+- Lost or replaced state now warns in default mode instead of blocking every edit. Strict mode still denies.
+- Accept literal square brackets in paths, such as app/[id]/page.tsx.
+- Doctor reports temporary storage. SECURITY.md adds operating guidelines and known limits.
+
+Reinstall hooks from a launcher and Python outside every worktree. The database schema is unchanged. With filters disabled, a touched Git LFS file may appear changed in audit.
+
+## v0.2.0
+
+**Not released · superseded by 0.2.1**
 
 Pair terminals, follow open questions and review ownership changes.
 

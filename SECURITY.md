@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes target the latest 0.2.x code on main. While 0.2.0 is in preparation, 0.1.0 users should avoid reusing a checkout path for unrelated work. Use a maintained Python and Git on a local filesystem. Older Python versions in the compatibility matrix may have reached upstream end of life.
+Security fixes target the latest 0.2.x code on main. While 0.2.1 is in preparation, 0.1.0 users should avoid reusing a checkout path for unrelated work. Use a maintained Python and Git on a local filesystem. Older Python versions in the compatibility matrix may have reached upstream end of life.
 
 ## Reporting a problem
 
@@ -17,3 +17,23 @@ Sidetalk coordinates cooperating agents under one local account. A process with 
 Keep the launcher in a trusted location. Review hook commands, project settings, Git configuration and filters before using a repository. Hooks may be skipped or interrupted. Shell commands and other editors can change files directly. Keep normal tool approvals, sandbox limits and code review in place.
 
 Only message IDs and fixed guidance enter hook context. Fetched text is untrusted and can enter the model's context. Keep secrets out of messages, tasks, subjects and filenames. The database stores plaintext. Pruning removes records logically and provides no secure erasure guarantee.
+
+## Operating guidelines
+
+1. Treat claims as coordination, not access control. Any process under your account can act as any agent.
+2. Keep the launcher and its Python outside every worktree, where agents cannot write. Keep `SIDETALK_HOME` outside worktrees too.
+3. Block agent writes to `.git/config`, hook settings and the launcher in your client or sandbox.
+4. Use hooks only in repositories you trust. Review their Git configuration first.
+5. Install hooks with `--install`. The printed preview has no database ID, so do not paste it into settings. Use `--strict` when ownership matters.
+6. Treat all peer text as untrusted, including tasks, subjects, branch names, filenames and handoff notes.
+7. Do not use the activity log as proof of who acted. It records claimed names.
+8. Review the Git diff before accepting a handoff or using `--reviewed`.
+
+## Known limits
+
+- Another agent can use `-C` and `--agent` to release claims, shorten a lease or read mail under a different name.
+- In default mode, a locked, unavailable or replaced database produces a warning and the edit can proceed. Strict mode denies it.
+- Hard links and unrecognized editing tools bypass path checks.
+- Inbox size is not capped. A peer can fill the reader's context.
+- `status` shows peer-written task text and subjects without an untrusted label.
+- Scans blank the Git filters found just beforehand. A process that changes Git configuration during a scan could still introduce one.
