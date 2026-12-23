@@ -117,7 +117,7 @@ To require ownership of every recognized edit path, add `--strict` to the instal
 | Event | Behaviour |
 | --- | --- |
 | Session start, prompt submission and tool completion | Refresh presence and announce new message IDs. Fetch peer text with `inbox` or `show ID`. A notice leaves the message unread. |
-| Before a recognized edit | Check Claude Edit, Write, MultiEdit and NotebookEdit targets or Codex apply_patch add, update, delete and move paths. Deny conflicting claims, including stale ones. |
+| Before a recognized edit | Check Claude Edit, Write, MultiEdit and NotebookEdit targets or Codex apply_patch add, update, delete and move paths. Deny conflicting claims, including stale ones. Default mode allows files outside the repository and its worktrees. Strict mode denies them. |
 | After a recognized edit or shell command | Check local Git changes and warn when the set of problems changes. Use `audit` to scan every worktree. |
 
 **Hooks run at client checkpoints.** An idle agent needs another event. A long tool can delay a notice. `inbox --watch` follows new messages immediately but consumes them, so use the dashboard to observe. If an alert is missed, use `inbox --pending` and `questions`.
@@ -156,7 +156,7 @@ A restarted or cleared client may have a new session ID. After the lease expires
 | `send --to NAME [--subject TEXT] [BODY]` | Send a message. Omit the body to read stdin. Both `send` and `ask` accept `--from NAME`. |
 | `ask --to NAME [--subject TEXT] [BODY]` / `reply ID [BODY]` | Start a question or link an answer to a received message. |
 | `questions` / `show ID` | List unanswered questions or inspect one sent or received message without marking it read. An agent name filters the question list. |
-| `inbox [NAME] [--peek] [--pending]` | Read new mail. Peek preserves unread status. Pending includes read but unacknowledged mail. |
+| `inbox [NAME] [--peek] [--pending]` | Read new mail. Peek preserves unread status. Pending includes read but unacknowledged mail. Each read returns up to 20 messages or about 40,000 characters, unread first, and reports how many remain. |
 | `inbox --watch` / `history [NAME]` | Follow new messages or inspect all sent and received messages. |
 | `ack ID ...` / `wait ID [--ack] [--timeout SECONDS]` | Record receipt or wait for a reply or acknowledgement. Waiting defaults to 60 seconds and leaves mail unread. |
 | `prune --days 30` | Preview eligible conversations and database size. Add `--apply` to delete them permanently. |
@@ -196,7 +196,7 @@ An expired reservation stays exclusive. Active commands and hooks refresh the le
 2. Run `sidetalk recover --from claude src/model.py`. Sidetalk reports outstanding edits, branch changes, unavailable checkouts and commits outside your current HEAD.
 3. Preserve or integrate the old work first. After review, repeat with `--reviewed` if necessary. The transaction checks ownership and expiry again. Even a reviewed request cannot take an active claim. Recovering part of an offer invalidates it.
 
-The audit skips ignored files and submodule contents. It disables Git filters, so a touched Git LFS file may appear changed. Files can change during a scan. Review committed changes, merge conflicts and API compatibility separately.
+The audit skips ignored files and submodule contents. It checks linked worktrees nested inside another checkout separately. It disables Git filters, so a touched Git LFS file may appear changed. Files can change during a scan. Review committed changes, merge conflicts and API compatibility separately.
 
 ## Versions and release notes
 

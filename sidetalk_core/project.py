@@ -179,4 +179,9 @@ class Project:
         data = git(self.root, "status", "--porcelain=v1", "-z", "--no-renames",
                    "--untracked-files=all", "--ignore-submodules=all",
                    config=self._filter_overrides())
-        return [entry[3:] for entry in data.split("\0") if entry]
+        paths = [entry[3:] for entry in data.split("\0") if entry]
+        if any(path.endswith("/") for path in paths):
+            # A linked worktree inside this one is a separate checkout, scanned on its own.
+            trees = set(self.worktrees())
+            paths = [p for p in paths if not (p.endswith("/") and (self.root / p).resolve() in trees)]
+        return paths

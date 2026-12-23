@@ -13,6 +13,10 @@ Harden hooks against project-controlled code and remove edit lockouts.
 - A new client session can take over its own name after the lease expires, keeping its claims. Before expiry, the denial explains how to leave and join.
 - Lost or replaced state now warns in default mode instead of blocking every edit. Strict mode still denies.
 - Accept literal square brackets in paths, such as app/[id]/page.tsx.
+- Default hooks allow edits outside the repository and its linked worktrees.
+- Audit skips linked worktrees nested inside another checkout.
+- Inbox reads are limited to 20 messages or about 40,000 characters, with unread mail first.
+- Label peer text as untrusted, warn about unknown recipients and mark hook previews as unbound.
 - Doctor reports temporary storage. SECURITY.md adds operating guidelines and known limits.
 
 Reinstall hooks from a launcher and Python outside every worktree. The database schema is unchanged. With filters disabled, a touched Git LFS file may appear changed in audit.

@@ -199,8 +199,15 @@ class Store(Activity):
 
     def send(self, sender, recipient, subject, body, *, question=False):
         with self.transaction() as now:
-            return self._post(sender, recipient, "question" if question else "message",
-                              subject, body, now)
+            result = self._post(sender, recipient, "question" if question else "message",
+                                subject, body, now)
+            return self._check_recipient(result)
+
+    def _check_recipient(self, result):
+        """Mail may precede a peer's first join, so an unknown name is only a warning."""
+        if not self.db.execute("SELECT 1 FROM agents WHERE name=?", (result["to"],)).fetchone():
+            result["warning"] = f"No agent named {result['to']} has joined yet. Check the name."
+        return result
 
     def _received(self, name, message_id):
         row = self.db.execute("SELECT * FROM messages WHERE id=? AND recipient=?",
@@ -342,7 +349,7 @@ class Store(Activity):
             self._record(now, "offer", name, paths, peer=recipient, offer=mid)
             self.db.execute("INSERT INTO offers(id) VALUES(?)", (mid,))
             self.db.executemany("UPDATE claims SET offer=? WHERE path=?", ((mid, p) for p in paths))
-        return result
+            return self._check_recipient(result)
 
     def resolve(self, name, mid, action):
         state = {"accept": "accepted", "decline": "declined", "cancel": "cancelled"}[action]

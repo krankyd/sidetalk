@@ -34,6 +34,6 @@ Only message IDs and fixed guidance enter hook context. Fetched text is untruste
 - Another agent can use `-C` and `--agent` to release claims, shorten a lease or read mail under a different name.
 - In default mode, a locked, unavailable or replaced database produces a warning and the edit can proceed. Strict mode denies it.
 - Hard links and unrecognized editing tools bypass path checks.
-- Inbox size is not capped. A peer can fill the reader's context.
-- `status` shows peer-written task text and subjects without an untrusted label.
+- Each inbox read is limited, but the number of messages is not. `history` returns everything. A peer can still waste a reader's context or fill the disk.
+- Text output labels peer content as untrusted. JSON output, `questions` and the live dashboard do not.
 - Scans blank the Git filters found just beforehand. A process that changes Git configuration during a scan could still introduce one.

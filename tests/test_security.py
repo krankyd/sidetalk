@@ -134,3 +134,78 @@ class Lockouts(Repository):
 
     def test_doctor_identifies_temporary_storage(self):
         self.assertEqual(self.call(self.left, "doctor")["storage"], "custom")
+
+
+class FollowUps(Repository):
+    def attempt(self, path, **kwargs):
+        return self.event(self.left, "claude", "PreToolUse", tool_name="Edit",
+                          tool_input={"file_path": str(path)}, **kwargs)
+
+    def test_default_allows_only_edits_outside_every_worktree(self):
+        outside = self.root / "plans/note.md"
+        self.assertEqual(self.attempt(outside), {})
+        self.assertIn("deny", str(self.attempt(outside, strict=True)))
+        inward = self.root / "inward"
+        inward.symlink_to(self.right / "shared.txt")
+        outward = self.left / "outward"
+        outward.symlink_to(outside)
+        for path in (self.right / "shared.txt", inward, outward, self.left / ".git/config",
+                     self.root / "plans/../right/shared.txt"):
+            with self.subTest(path=path):
+                self.assertIn("deny", str(self.attempt(path)))
+        # One harmless path must not hide a conflict in the same patch.
+        self.call(self.right, "--agent", "bob", "claim", "held")
+        patch = f"*** Update File: {outside}\n*** Update File: held"
+        self.assertIn("deny", str(self.event(self.left, "codex", "PreToolUse", tool_name="apply_patch",
+                                             tool_input={"command": patch})))
+
+    def test_wrong_project_directory_cannot_bypass_bound_hook(self):
+        self.call(self.left, "hooks", "claude", "--install")
+        settings = json.loads((self.left / ".claude/settings.local.json").read_text())
+        command = shlex.split(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"])
+        other = self.root / "other"
+        self.git(self.root, "init", "-q", "--template=", str(other))
+        payload = {"cwd": str(other), "hook_event_name": "PreToolUse", "tool_name": "Edit",
+                   "tool_input": {"file_path": str(self.left / "shared.txt")}}
+        result = subprocess.run(command, input=json.dumps(payload), cwd=other, text=True,
+                                capture_output=True, check=True)
+        self.assertIn("deny", result.stdout)
+
+    def test_nested_linked_worktree_is_scanned_only_as_itself(self):
+        nested = self.left / ".claude/worktrees/nested"
+        self.git(self.left, "worktree", "add", "-qb", "nested", str(nested))
+        self.assertTrue(self.call(self.left, "audit")["ok"])
+        self.assertEqual(Project(self.left).dirty(), [])
+        (nested / "shared.txt").write_text("changed\n")
+        change, = self.call(self.left, "audit", code=3)["changes"]
+        self.assertEqual((change["path"], change["roots"]), ("shared.txt", [str(nested)]))
+        self.git(self.left, "init", "-q", "--template=", "unrelated")
+        self.assertTrue(self.call(self.left, "audit", code=3)["errors"])
+
+    def test_inbox_batches_are_bounded_and_lose_nothing(self):
+        with self.store(self.left) as db:
+            db.touch("alice")
+            for i in range(45):
+                db.send("alice", "bob", "s", str(i))
+            db.send("alice", "bob", "large", "x" * 20000)
+            db.send("alice", "bob", "large", "y" * 20000)
+        self.assertEqual(len(self.call(self.right, "inbox", "bob", "--peek")), 20)
+        self.assertEqual([m["id"] for m in self.call(self.right, "inbox", "bob")], list(range(1, 21)))
+        # Read but unacknowledged mail cannot crowd out unread messages.
+        self.assertEqual([m["id"] for m in self.call(self.right, "inbox", "bob", "--pending")],
+                         list(range(21, 41)))
+        self.assertEqual([m["id"] for m in self.call(self.right, "inbox", "bob")], list(range(41, 47)))
+        self.assertEqual([m["id"] for m in self.call(self.right, "inbox", "bob")], [47])
+        self.assertEqual(self.call(self.right, "inbox", "bob"), [])
+
+    def test_labels_recipient_warning_and_preview_notice(self):
+        sent = self.call(self.left, "send", "--from", "alice", "--to", "bbo", "hello")
+        self.assertIn("bbo", sent["warning"])
+        self.call(self.right, "join", "bob")
+        self.assertNotIn("warning", self.call(self.left, "send", "--from", "alice", "--to", "bob", "hello"))
+        for args in (("inbox", "bob"), ("status",)):
+            self.assertIn("untrusted", self.call(self.right, *args, raw=True))
+        preview = subprocess.run([sys.executable, CLI, "hooks", "claude"], cwd=self.left, text=True,
+                                 capture_output=True, check=True)
+        self.assertIn("--install", preview.stderr)
+        self.assertIn("hooks", json.loads(preview.stdout))

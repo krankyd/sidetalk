@@ -10,6 +10,7 @@ import sys
 import time
 
 from . import RELEASES, __version__, display, doctor, hooks
+from .activity import batch
 from .audit import audit
 from .project import Conflict, Guidance, Problem, Project, agent_name
 from .store import Store
@@ -128,6 +129,13 @@ def output(args, data, lines=None):
     print("\n".join(display.safe(line) for line in lines), flush=True)
 
 
+def report_more(count):
+    if count:
+        # Keep stdout as one JSON array for scripts.
+        print(f"sidetalk: {count} more. Handle these, then run inbox again. With --pending, "
+              "acknowledge handled messages first. With --peek, use show ID.", file=sys.stderr)
+
+
 def watch(args, store, name, ttl):
     if args.pending:
         raise Problem("Use --watch for new mail or --pending for outstanding mail.")
@@ -234,7 +242,11 @@ def run(args, store):
     if verb == "history" or (verb == "inbox" and args.peek):
         messages = store.mail(name, peek=True, history=verb == "history",
                               pending=getattr(args, "pending", False))
+        more = 0
+        if verb == "inbox":
+            messages, more = batch(messages)
         output(args, messages, display.mail_lines(messages) if messages else ["No messages."])
+        report_more(more)
         return 0
     if verb in ("claim", "release", "check", "recover", "handoff"):
         paths = reservation_paths(args, store.project)
@@ -246,7 +258,10 @@ def run(args, store):
     elif verb == "inbox":
         if args.watch:
             return watch(args, store, name, presence["ttl"])
-        if not store.deliver(name, lambda rows: output(args, rows, display.mail_lines(rows)), args.pending):
+        sent = store.deliver(name, lambda rows: output(args, rows, display.mail_lines(rows)), args.pending)
+        if sent:
+            report_more(sent["remaining"])
+        else:
             output(args, [], ["No messages."])
         return 0
     elif verb == "wait":
@@ -302,6 +317,8 @@ def main(argv=None):
                 output(args, hooks.configure(Project(cwd), args.client, name, args.strict, args.remove))
             else:
                 print(json.dumps(hooks.definition(args.client, name, args.strict), indent=2))
+                print("sidetalk: Preview only. Use --install, which binds hooks to this project's database.",
+                      file=sys.stderr)
             return 0
         args.agent = args.agent or os.environ.get("SIDETALK_AGENT")
         with closing(Store(Project(cwd), initialize=getattr(args, "initialize", None))) as store:

@@ -39,7 +39,7 @@ def definition(client, name, strict, database_id=None):
 
 
 def inside_worktree(project, paths):
-    """Find code that an agent working in any linked checkout could rewrite."""
+    """Whether any path is within a linked checkout or the shared Git directory."""
     roots = set()
     for root in (project.root, project.common, *project.worktrees()):
         try:
@@ -217,6 +217,9 @@ def _handle(payload, name, strict, client, database_id):
             paths = edit_paths(payload)
             if not paths:
                 return denial("Sidetalk could not identify the edit paths.") if strict else notice
+            if not strict and not notice:
+                # Scratch files elsewhere are not coordinated. Peer checkouts and Git data still are.
+                paths = [p for p in paths if inside_worktree(project, [project.cwd / p])]
             try:
                 store.check(name, project.paths(paths, resources=False), required=strict)
             except Conflict:

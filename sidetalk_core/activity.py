@@ -4,6 +4,21 @@ import uuid
 from .project import Problem
 
 
+BATCH_MESSAGES = 20
+BATCH_CHARACTERS = 40000
+
+
+def batch(rows):
+    """Bound one inbox read, unread mail first. Always include at least one message."""
+    chosen, size = [], 0
+    for row in sorted(rows, key=lambda r: (r["read"] is not None, r["id"])):
+        size += len(row["subject"]) + len(row["body"])
+        if chosen and (len(chosen) == BATCH_MESSAGES or size > BATCH_CHARACTERS):
+            break
+        chosen.append(row)
+    return sorted(chosen, key=lambda r: r["id"]), len(rows) - len(chosen)
+
+
 def validate_id(value):
     if not 0 < value < 2**63:
         raise Problem("Expected a positive message ID.")
@@ -71,12 +86,13 @@ class Activity:
                     "database_bytes": self.path.stat().st_size}
 
     def deliver(self, name, render, pending=False):
-        """Lease a batch briefly so slow pipes never hold a SQLite writer lock."""
+        """Lease a batch briefly so slow pipes never hold a SQLite writer lock. Report what is left."""
         token = uuid.uuid4().hex
         with self.transaction() as now:
             rows = self._mail_rows(name, pending=pending, available_at=now)
             if not rows:
-                return False
+                return None
+            rows, more = batch(rows)
             self.db.executemany("UPDATE messages SET delivery=?,delivery_until=? WHERE id=?",
                                 ((token, now + 60, row["id"]) for row in rows))
         try:
@@ -92,4 +108,4 @@ class Activity:
         with self.transaction() as read_at:
             self.db.execute("UPDATE messages SET read=coalesce(read,?),delivery=NULL,"
                             "delivery_until=NULL WHERE delivery=?", (read_at, token))
-        return True
+        return {"remaining": more}
