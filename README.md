@@ -36,7 +36,7 @@ Sidetalk runs locally with Python, Git and SQLite. It uses no daemon, network cl
 
 ### 1. Put one copy on both terminals’ paths
 
-Use a maintained Python with SQLite and a recent Git. Sidetalk also runs on Python 3.9+. Version 0.2.2 is tested on macOS. **Linux testing is in progress.** Do not use 0.2.1 on Linux, because a new repository can inherit messages and claims from a deleted one. From a trusted Sidetalk checkout, run the following in each terminal. Use the same checkout for both.
+Use a maintained Python with SQLite and a recent Git. Sidetalk also runs on Python 3.9+. Version 0.2.2 is tested on macOS and on Rocky Linux 10 with XFS. On Linux, the Codex hooks and other filesystems, such as ext4 and Btrfs, are untested. Do not use 0.2.1 on Linux, because a new repository can inherit messages and claims from a deleted one. From a trusted Sidetalk checkout, run the following in each terminal. Use the same checkout for both.
 
 ```sh
 export PATH="$PWD:$PATH"
@@ -203,7 +203,7 @@ The audit skips ignored files and submodule contents. It checks linked worktrees
 <!-- releases:start -->
 | Version | Status | Highlights |
 | --- | --- | --- |
-| [v0.2.2](CHANGELOG.md#v022) | In preparation | Keep deleted repositories' messages and claims out of new ones on Linux. |
+| [v0.2.2](CHANGELOG.md#v022) | Released · 23 Dec 2026 | Keep deleted repositories' messages and claims out of new ones on Linux. |
 | [v0.2.1](CHANGELOG.md#v021) | Released · 23 Dec 2026 | Harden hooks against project-controlled code and remove edit lockouts. |
 | [v0.2.0](CHANGELOG.md#v020) | Not released · superseded by 0.2.1 | Pair terminals, follow open questions and review ownership changes. |
 <!-- releases:end -->
