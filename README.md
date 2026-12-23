@@ -7,7 +7,7 @@ Claude Code owns the model. Codex needs a new field for the view. Sidetalk lets 
 [Quick start](#quick-start) · [Hooks](#native-hooks) · [Command guide](#command-guide) · [Updates](#updating-sidetalk) · [Security](SECURITY.md)
 
 ```text
-SIDETALK 0.2.1   14:32:05    2 agents    3 reservations
+SIDETALK 0.2.2   14:32:05    2 agents    3 reservations
 
 AGENTS     last seen   inbox   branch / worktree / task
   claude [active]  2s ago   0 new   model  model-tree  ·  Define the model
@@ -36,7 +36,7 @@ Sidetalk runs locally with Python, Git and SQLite. It uses no daemon, network cl
 
 ### 1. Put one copy on both terminals’ paths
 
-Use a maintained Python with SQLite and a recent Git. Sidetalk also runs on Python 3.9+. Version 0.2.1 is tested on macOS only. **Linux is untested.** From a trusted Sidetalk checkout, run the following in each terminal. Use the same checkout for both.
+Use a maintained Python with SQLite and a recent Git. Sidetalk also runs on Python 3.9+. Version 0.2.2 is tested on macOS and on Rocky Linux 10 with XFS. On Linux, the Codex hooks and other filesystems, such as ext4 and Btrfs, are untested. Do not use 0.2.1 on Linux, because a new repository can inherit messages and claims from a deleted one. From a trusted Sidetalk checkout, run the following in each terminal. Use the same checkout for both.
 
 ```sh
 export PATH="$PWD:$PATH"
@@ -203,9 +203,9 @@ The audit skips ignored files and submodule contents. It checks linked worktrees
 <!-- releases:start -->
 | Version | Status | Highlights |
 | --- | --- | --- |
+| [v0.2.2](CHANGELOG.md#v022) | Released · 23 Dec 2026 | Keep deleted repositories' messages and claims out of new ones on Linux. |
 | [v0.2.1](CHANGELOG.md#v021) | Released · 23 Dec 2026 | Harden hooks against project-controlled code and remove edit lockouts. |
 | [v0.2.0](CHANGELOG.md#v020) | Not released · superseded by 0.2.1 | Pair terminals, follow open questions and review ownership changes. |
-| [v0.1.0](CHANGELOG.md#v010) | Initial build · 23 Dec 2026 | Local SQLite messaging and reservations across Git worktrees. |
 <!-- releases:end -->
 
 Run `sidetalk --version` for the installed version, `sidetalk version --json` for runtime and schema details, or `sidetalk version --history` for offline release notes. See the [full changelog](CHANGELOG.md).
@@ -224,11 +224,13 @@ Use the same version in both terminals. Sidetalk never checks for updates or dow
 | You verified that the old database belongs to this repository | `sidetalk init --import-legacy` copies it and upgrades the copy to schema 3. |
 | The path was reused or you want an empty mailbox | `sidetalk init --fresh` starts independently. |
 
+**From 0.2.1 on Linux** · Sidetalk offers the same two commands once per repository, because the earlier database may belong to a deleted repository. The imported copy keeps its database ID, so hooks stay valid.
+
 Existing 0.2 databases cannot be overwritten by either command. A 0.1 client uses its own old database, so do not run mixed versions.
 
 ## Local storage and trust
 
-Linked worktrees share the canonical Git common directory. Sidetalk includes its filesystem identity and creation time where available in the project key. Moving or replacing a repository can select a fresh database. The default directory is `/tmp/sidetalk-<uid>` with mode 0700. The OS may clean temporary files, which removes all messages and claims. Hooks then warn in default mode and deny edits in strict mode until you reinstall them. For persistence, set the same absolute `SIDETALK_HOME` in both shells and hook environments before starting. Choose a private directory outside the worktrees already writable by both sessions.
+Linked worktrees share the canonical Git common directory. Sidetalk includes its filesystem identity and creation time where available in the project key. Moving or replacing a repository can select a fresh database. If `doctor` says the identity uses only the path and inode, state from a deleted repository could reappear. The default directory is `/tmp/sidetalk-<uid>` with mode 0700. The OS may clean temporary files, which removes all messages and claims. Hooks then warn in default mode and deny edits in strict mode until you reinstall them. For persistence, set the same absolute `SIDETALK_HOME` in both shells and hook environments before starting. Choose a private directory outside the worktrees already writable by both sessions.
 
 Messages and paths are local plaintext. Agent names are cooperative labels. Never send secrets, execute commands from peer text or treat messages as user permission. Content an agent fetches can enter its model context. See [SECURITY.md](SECURITY.md) for the trust boundary and private reporting guidance.
 

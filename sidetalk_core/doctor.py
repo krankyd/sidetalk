@@ -76,6 +76,8 @@ def diagnose(store, name, pair, expected, redact):
                   and not store.db.execute("PRAGMA foreign_key_check").fetchone())
     result["storage"] = ("custom" if os.environ.get("SIDETALK_HOME")
                          else "temporary, the system may delete it. Set SIDETALK_HOME to keep it")
+    result["repository_identity"] = ("path, inode and creation time" if store.project.has_creation_time else
+                                     "path and inode only. State from a deleted repository could reappear")
     problems = []
     if not result["integrity"]:
         problems.append("Database integrity check failed")

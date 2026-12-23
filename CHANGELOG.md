@@ -2,6 +2,19 @@
 
 Run `sidetalk version --history` for these notes offline. See the [upgrade guide](README.md#updating-sidetalk) before switching versions.
 
+## v0.2.2
+
+**Released · 23 Dec 2026**
+
+Keep deleted repositories' messages and claims out of new ones on Linux.
+
+- Security: on Linux, a new repository at a deleted one's path could inherit its messages and claims. Use the folder's creation time to tell them apart, as on macOS.
+- Doctor reports when the system or filesystem cannot supply a creation time.
+- Tested on macOS and on Rocky Linux 10 with XFS. Codex hooks, ext4 and Btrfs are untested on Linux.
+- Support older Codex versions in scripts/live_check.py and stop a client's checks if it fails to run.
+
+macOS databases are unaffected. On Linux, Sidetalk asks once per repository: use init --import-legacy to keep your messages and claims after verifying that they belong to it, or init --fresh to start empty.
+
 ## v0.2.1
 
 **Released · 23 Dec 2026**

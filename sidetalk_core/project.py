@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import re
 import stat
+import struct
 import subprocess
+import sys
 import time
 import unicodedata
 
@@ -80,6 +82,31 @@ def git(cwd, *args, optional=False, config=()):
     return os.fsdecode(result.stdout).removesuffix("\n")
 
 
+def parse_statx(data):
+    """Return the creation time in nanoseconds, or None if the filesystem did not supply one."""
+    mask, = struct.unpack_from("=I", data, 0)
+    seconds, nanoseconds = struct.unpack_from("=qI", data, 80)
+    return seconds * 10**9 + nanoseconds if mask & 0x800 else None
+
+
+def creation_time(path, info):
+    """Python omits the creation time on Linux, where a new folder can reuse a deleted one's inode."""
+    if sys.platform != "linux":
+        # Use the same timestamp precision with all supported Python interpreters.
+        return getattr(info, "st_birthtime", None)
+    try:
+        import ctypes
+        statx = ctypes.CDLL(None, use_errno=True).statx
+        data = ctypes.create_string_buffer(256)
+        # AT_FDCWD, default flags, STATX_BTIME
+        if statx(ctypes.c_int(-100), ctypes.c_char_p(os.fsencode(path)), ctypes.c_int(0),
+                 ctypes.c_uint(0x800), data):
+            return None
+        return parse_statx(data.raw)
+    except (ImportError, AttributeError, OSError):
+        return None
+
+
 def private_home():
     home = Path(os.environ.get("SIDETALK_HOME") or f"/tmp/sidetalk-{os.getuid()}")
     if not home.is_absolute():
@@ -101,10 +128,12 @@ class Project:
         self.root, self.common = (Path(item).resolve() for item in info)
         self.legacy_key = hashlib.sha256(os.fsencode(self.common)).hexdigest()
         info = self.common.stat()
-        # Use the same timestamp precision with all supported Python interpreters.
-        birth = getattr(info, "st_birthtime", None)
-        identity = (self.legacy_key, info.st_dev, info.st_ino, birth)
-        self.key = hashlib.sha256(repr(identity).encode()).hexdigest()
+        birth = creation_time(self.common, info)
+        identity = (self.legacy_key, info.st_dev, info.st_ino)
+        self.key = hashlib.sha256(repr((*identity, birth)).encode()).hexdigest()
+        # Sidetalk 0.2.0 and 0.2.1 used this key on Linux, without a creation time.
+        self.inode_key = hashlib.sha256(repr((*identity, None)).encode()).hexdigest()
+        self.has_creation_time = birth is not None
         self.ignorecase = git(self.root, "config", "--bool", "core.ignorecase",
                               optional=True) == "true"
 
