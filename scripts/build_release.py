@@ -14,6 +14,17 @@ from check_release import ROOT, __version__, check
 from build_zipapp import build
 
 
+def anonymize(source):
+    """Rewrite the source archive without the local account and group names."""
+    clean = source.with_name(source.name + ".tmp")
+    with tarfile.open(source) as old, tarfile.open(clean, "w:gz", format=tarfile.PAX_FORMAT) as new:
+        for entry in old:
+            entry.uid = entry.gid = 0
+            entry.uname = entry.gname = ""
+            new.addfile(entry, old.extractfile(entry) if entry.isfile() else None)
+    clean.replace(source)
+
+
 def verify(app, wheel, source):
     expected = {str(p.relative_to(ROOT)): p.read_bytes()
                 for p in (ROOT / "sidetalk_core").glob("*.py")}
@@ -24,6 +35,8 @@ def verify(app, wheel, source):
         if info["Version"] != __version__ or info.get_all("Requires-Dist"):
             raise SystemExit("Unexpected wheel version or runtime dependencies.")
         prefix = f"sidetalk-{__version__}/"
+        if any(e.uid or e.gid or e.uname or e.gname for e in tar):
+            raise SystemExit("Source archive contains local account details.")
         if (archive.read("LICENSE") != license_data or
                 package.read(metadata + "/licenses/LICENSE") != license_data or
                 tar.extractfile(prefix + "LICENSE").read() != license_data):
@@ -53,6 +66,7 @@ def main():
         shutil.copy2(dist / "sidetalk", app)
         # Build from the source archive, independent of any stale local build/lib.
         source = stage / build_meta.build_sdist(folder)
+        anonymize(source)
         with tarfile.open(source) as tar:
             for entry in tar:
                 if not entry.isfile():
