@@ -6,7 +6,17 @@ Use Python 3.9 or newer and a recent Git. Run the standard-library test suite fr
 python3 -m unittest discover -v
 ```
 
-Tests create temporary Git repositories, linked worktrees and private SQLite files. They use isolated Git identities and exercise competing writers and readers, native command-hook payloads, stale recovery, checkout overlap and handoffs. They never start Claude Code or Codex. For a manual client check, follow the smoke test in the [README](README.md#delivery-and-edit-checks) in a disposable project.
+Tests create temporary Git repositories, linked worktrees and private SQLite files. They use isolated Git identities and exercise competing writers and readers, native command-hook payloads, stale recovery, checkout overlap and handoffs. They never start Claude Code or Codex. For a check with the real clients, see below.
+
+## Check the real clients
+
+```sh
+python3 scripts/live_check.py
+```
+
+This starts your logged-in Claude Code and Codex in a temporary project, with each client in a linked worktree. It checks message notices, replies, a refused edit, a new session, a handoff and strict mode. The guard steps leave out Sidetalk's session-start advice, because clients follow it and never attempt the edit that must be refused. The check counts towards your usage limits and takes a minute or two. Name one client to test it alone. A failure keeps the project and logs for review. `--without-hooks` is a negative control and must fail.
+
+Codex runs with its hook trust review bypassed and the temporary project trusted for that run only, so any other enabled Codex hooks on your account also run without review. The check does not cover the interactive trust prompts, `/clear` or an idle terminal. Check those by hand with the steps in the [README](README.md#delivery-and-edit-checks).
 
 ## Design constraints
 
@@ -42,6 +52,6 @@ python3 scripts/build_release.py
 (cd dist && shasum -a 256 -c sidetalk-0.2.1-SHA256SUMS)
 ```
 
-The build produces a versioned executable Python archive, source distribution, wheel and checksums. It compares package contents with the sources, license and version. Check the wheel in a clean virtual environment and the standalone executable in another worktree. Rehearse upgrades with a copy of the previous version’s data. Review the package manifest, run the two-client smoke test and repeat the tests on macOS before publishing. Linux is currently untested. If you run the suite there, update the README with the result.
+The build produces a versioned executable Python archive, source distribution, wheel and checksums. It compares package contents with the sources, license and version. Check the wheel in a clean virtual environment and the standalone executable in another worktree. Rehearse upgrades with a copy of the previous version’s data. Review the package manifest, run `scripts/live_check.py` and repeat the tests on macOS before publishing. Linux is currently untested. If you run the suite there, update the README with the result.
 
 All checks run locally. This project does not use GitHub Actions, so run the commands above before merging a pull request. Test with the oldest supported Python, 3.9, as well as a current version. The scripts never publish releases, upload packages, install global hooks or change repository visibility. Keep build outputs under `dist/` out of Git.

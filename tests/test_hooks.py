@@ -85,3 +85,32 @@ class NativeHooks(Repository):
         self.assertIn("systemMessage", self.event(self.root, "codex", "SessionStart"))
         self.assertIn("deny", str(self.event(self.root, "codex", "PreToolUse", strict=True)))
         self.assertEqual(self.event(self.left, "codex", "Unknown"), {})
+
+    def test_codex_settings_use_main_checkout_and_claude_uses_worktree(self):
+        main, linked = self.left / ".codex/hooks.json", self.right / ".codex/hooks.json"
+        self.assertEqual(self.call(self.right, "hooks", "codex", "--install")["file"], str(main))
+        self.assertTrue(main.exists())
+        self.assertFalse(linked.exists())
+        self.assertTrue(linked.parent.is_dir())
+        linked.parent.rmdir()
+        state = self.call(self.right, "doctor", code=3)["hooks"]["codex"]["state"]
+        self.assertIn("not loaded", state)
+        self.assertTrue(self.call(self.right, "hooks", "codex", "--install")["changed"])
+        self.assertFalse(self.call(self.right, "hooks", "codex", "--install")["changed"])
+        for checkout in (self.left, self.right):
+            self.assertEqual(self.call(checkout, "doctor")["hooks"]["codex"]["state"], "configured")
+        self.call(self.right, "hooks", "codex", "--remove")
+        self.assertFalse(main.exists())
+        # Codex ignores this file, so doctor must not call it configured.
+        linked.write_text(json.dumps({"hooks": {}}))
+        self.assertEqual(self.call(self.right, "doctor")["hooks"]["codex"]["state"], "absent")
+        self.call(self.right, "hooks", "claude", "--install")
+        self.assertTrue((self.right / ".claude/settings.local.json").exists())
+        self.assertFalse((self.left / ".claude").exists())
+
+    def test_codex_settings_with_bare_main_repository(self):
+        bare, tree = self.root / "bare.git", self.root / "tree"
+        self.git(self.root, "clone", "-q", "--bare", "--template=", str(self.left), str(bare))
+        self.git(bare, "worktree", "add", "-q", str(tree), "main")
+        self.call(tree, "hooks", "codex", "--install")
+        self.assertTrue((tree / ".codex/hooks.json").exists())

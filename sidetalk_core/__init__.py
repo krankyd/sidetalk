@@ -16,6 +16,9 @@ RELEASES = (
             "Before expiry, the denial explains how to leave and join.",
             "Lost or replaced state now warns in default mode instead of blocking every edit. "
             "Strict mode still denies.",
+            "Fix Codex hooks in linked worktrees. Codex reads the main checkout's hook file and needs a .codex "
+            "folder in each worktree, so earlier installs there had no effect.",
+            "Add scripts/live_check.py to test the hooks with real Claude Code and Codex sessions.",
             "Accept literal square brackets in paths, such as app/[id]/page.tsx.",
             "Default hooks allow edits outside the repository and its linked worktrees.",
             "Audit skips linked worktrees nested inside another checkout.",
@@ -24,7 +27,8 @@ RELEASES = (
             "Tested on macOS with Python 3.9 and 3.14. Linux is untested.",
             "Doctor reports temporary storage. SECURITY.md adds operating guidelines and known limits.",
         ),
-        "upgrade": "Reinstall hooks from a launcher and Python outside every worktree. The database schema "
+        "upgrade": "Reinstall hooks from a launcher and Python outside every worktree. Delete any Sidetalk "
+                   ".codex/hooks.json left in a linked worktree. The database schema "
                    "is unchanged. With filters disabled, a touched Git LFS file may appear changed in audit.",
     },
     {

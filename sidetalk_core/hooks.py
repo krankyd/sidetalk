@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 from .audit import audit
-from .project import Conflict, Guidance, Problem, Project, agent_name, budget
+from .project import Conflict, Guidance, Problem, Project, agent_name, budget, git
 from .store import Store
 
 CONFIGS = {"claude": ".claude/settings.local.json", "codex": ".codex/hooks.json"}
@@ -36,6 +36,17 @@ def definition(client, name, strict, database_id=None):
     if strict and client == "claude":
         hooks["PreToolUse"][0]["hooks"] = [dict(handler, onFailure="block")]
     return {"hooks": hooks}
+
+
+def settings_root(project, client):
+    """Codex reads hooks from the main checkout, if the linked worktree has a .codex folder too."""
+    if client == "codex":
+        # Git lists the main checkout first. A bare or separate Git directory has no .git folder.
+        first = git(project.root, "worktree", "list", "--porcelain", "-z").split("\0", 1)[0]
+        main = Path(first.removeprefix("worktree ")).resolve()
+        if (main / ".git").is_dir():
+            return main
+    return project.root
 
 
 def inside_worktree(project, paths):
@@ -137,8 +148,9 @@ def configure(project, client, name, strict, remove):
     if not remove and inside_worktree(project, (sys.executable, sys.argv[0], __file__)):
         raise Problem("Sidetalk or its Python is inside this project, where agents can edit it. "
                       "Install hooks with a launcher and Python outside every worktree.")
-    path = project.root / CONFIGS[client]
-    if path.parent.is_symlink() or path.is_symlink():
+    path = settings_root(project, client) / CONFIGS[client]
+    local = project.root / Path(CONFIGS[client]).parent
+    if local.is_symlink() or path.parent.is_symlink() or path.is_symlink():
         raise Problem("Refusing to follow symlinks for hook settings.")
     if path.exists() and not path.is_file():
         raise Problem("Expected a regular hook settings file.")
@@ -159,6 +171,10 @@ def configure(project, client, name, strict, remove):
                 if owned:
                     store.db.execute("INSERT OR REPLACE INTO installed VALUES(?,?)",
                                      (key, hashlib.sha256(content).hexdigest()))
+    if not remove and not local.is_dir():
+        # Codex skips the shared file unless this folder exists. Git ignores it while empty.
+        local.mkdir()
+        changed = True
     return {"file": str(path), "changed": changed}
 
 

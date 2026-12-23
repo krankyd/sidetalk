@@ -16,13 +16,14 @@ def versions():
 
 
 def inspect_hook(project, client, database_id):
-    path = project.root / hooks.CONFIGS[client]
+    root = hooks.settings_root(project, client)
+    path = root / hooks.CONFIGS[client]
     result = {"state": "absent", "git_visible": False}
     if path.is_symlink() or path.parent.is_symlink():
         return dict(result, state="symlink")
     if not path.exists():
         return result
-    result["git_visible"] = bool(git(project.root, "ls-files", "--cached", "--others",
+    result["git_visible"] = bool(git(root, "ls-files", "--cached", "--others",
                                      "--exclude-standard", "--", hooks.CONFIGS[client]))
     try:
         config = json.loads(path.read_bytes())
@@ -52,6 +53,8 @@ def inspect_hook(project, client, database_id):
         state = "duplicate"
     elif min(counts) == 0:
         state = "incomplete"
+    elif not (project.root / hooks.CONFIGS[client]).parent.is_dir():
+        state = "not loaded in this worktree, run install here"
     elif missing:
         state = "missing executable"
     elif exposed:

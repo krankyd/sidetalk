@@ -98,16 +98,16 @@ Claude keeps the issue reservation. Codex now holds both files. A handoff transf
 
 ## Native hooks
 
-Hooks are optional. Preview each definition and install only in the intended worktree, using a shell that already has permission to edit the project settings.
+Hooks are optional. Preview each definition and install from the intended worktree, using a shell that already has permission to edit the project settings.
 
-| Client | Preview | Install in this worktree | Local file |
+| Client | Preview | Install | File |
 | --- | --- | --- | --- |
-| [Claude Code](https://code.claude.com/docs/en/hooks) | `sidetalk hooks claude` | `sidetalk hooks claude --install` | `.claude/settings.local.json` |
-| [Codex](https://learn.chatgpt.com/docs/hooks) | `sidetalk hooks codex` | `sidetalk hooks codex --install` | `.codex/hooks.json` |
+| [Claude Code](https://code.claude.com/docs/en/hooks) | `sidetalk hooks claude` | `sidetalk hooks claude --install` | `.claude/settings.local.json` in this worktree |
+| [Codex](https://learn.chatgpt.com/docs/hooks) | `sidetalk hooks codex` | `sidetalk hooks codex --install` | `.codex/hooks.json` in the main checkout |
 
 1. Use a launcher and Python outside every linked worktree. Install refuses anything inside the project, because an agent could edit it. Install records absolute paths and binds the hook to the current database ID. Keep the launcher on the agent shell’s path too.
 2. Names default to the client name independently of the shell’s `SIDETALK_AGENT`. Use `--agent codex-ui` at install time and for that session’s CLI commands to customize the name.
-3. Inspect the settings diff and run `sidetalk doctor`. Keep machine-specific settings out of commits. Check for inherited definitions in linked worktrees. Sidetalk can inspect the current worktree’s files, while a client may also load settings from elsewhere.
+3. Inspect the settings diff and run `sidetalk doctor`. Keep machine-specific settings out of commits. Run the Codex install once in each worktree you use, since Codex also needs a `.codex` folder there. Codex reads one hook file for the whole repository, so every Codex session in it uses the same Sidetalk name. Run one Codex session at a time with hooks. Sidetalk can inspect the current worktree’s files, while a client may also load settings from elsewhere.
 4. Review and trust the exact commands in the client, then restart the session. Codex exposes hook review under `/hooks`. Check recent events with `doctor`. If policy blocks installation, use the CLI manually.
 
 To require ownership of every recognized edit path, add `--strict` to the install command. Reinstalling updates matching Sidetalk handlers in place. Remove them with `sidetalk hooks claude --remove` or `sidetalk hooks codex --remove`, using the original name and launcher. A settings file is removed only when Sidetalk created it and its contents remain unchanged. Review customized or moved launchers manually.
@@ -124,7 +124,7 @@ To require ownership of every recognized edit path, add `--strict` to the instal
 
 Strict mode remains a cooperative check. Clients can skip or time out hooks and shell commands can write arbitrary files. Sidetalk limits its work inside the five-second hook window and never grants permission to run a tool. Supported Claude Code versions also receive a strict pre-edit failure rule. See the [trust model](SECURITY.md).
 
-Before relying on live delivery, try a question in each direction in a disposable project. Verify an ID appears once after a tool call, then reply. Repeat while idle and enter the next prompt. Check a denied edit, a shell-made change, a handoff and leaving a session.
+From a Sidetalk checkout, `python3 scripts/live_check.py` tests the hooks with your real clients in a temporary project. See [Contributing](CONTRIBUTING.md#check-the-real-clients) for what it uses and skips. Before relying on live delivery, try a question in each direction in a disposable project. Verify an ID appears once after a tool call, then reply. Repeat while idle and enter the next prompt. Check a denied edit, a shell-made change, a handoff and leaving a session.
 
 ## Command guide
 

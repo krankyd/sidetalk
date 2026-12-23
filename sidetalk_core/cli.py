@@ -115,7 +115,7 @@ def parser():
             p.add_argument("--database-id", help=argparse.SUPPRESS)
         if verb == "hooks":
             mode = p.add_mutually_exclusive_group()
-            mode.add_argument("--install", action="store_true", help="merge in this worktree only")
+            mode.add_argument("--install", action="store_true", help="merge into project settings (Codex uses the main checkout)")
             mode.add_argument("--remove", action="store_true", help="remove matching groups only")
     return root
 
