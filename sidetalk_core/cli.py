@@ -12,7 +12,7 @@ import time
 from . import __version__, display, hooks
 from .audit import audit
 from .project import Conflict, Problem, Project, agent_name
-from .store import Store, validate_id
+from .store import Store
 
 
 def parser():
@@ -115,8 +115,7 @@ def watch(args, store, name, ttl):
         if time.monotonic() >= renew:
             store.touch(name)
             renew = time.monotonic() + ttl / 3
-        if store.db.execute("SELECT 1 FROM messages WHERE recipient=? AND read IS NULL",
-                            (name,)).fetchone():
+        if store.has_unread(name):
             messages = store.mail(name)
             if messages:
                 output(args, messages, display.mail_lines(messages))
@@ -129,20 +128,10 @@ def wait_for(args, store, name, ttl):
     deadline = time.monotonic() + args.timeout
     renew = time.monotonic() + ttl / 3
     while True:
-        messages = store.rows("SELECT * FROM messages WHERE id=? AND sender=?",
-                              validate_id(args.id), name)
-        if not messages:
-            raise Problem("Expected a message sent by this agent.")
-        if args.ack:
-            if messages[0]["acked"] is not None:
-                output(args, {"acknowledged": args.id})
-                return 0
-        else:
-            answers = store.rows("SELECT *, NULL AS handoff, NULL AS answer FROM messages"
-                                 " WHERE parent=? AND kind='reply' ORDER BY id", args.id)
-            if answers:
-                output(args, answers, display.mail_lines(answers))
-                return 0
+        answer = store.response(name, args.id, args.ack)
+        if answer:
+            output(args, answer, None if args.ack else display.mail_lines(answer))
+            return 0
         if time.monotonic() >= deadline:
             output(args, {"timeout": args.id})
             return 4
@@ -235,7 +224,7 @@ ERRORS = (Problem, ValueError, OSError, sqlite3.Error, subprocess.TimeoutExpired
 def main(argv=None):
     args = parser().parse_args(argv)
     args.json = getattr(args, "json", False)
-    args.agent = getattr(args, "agent", None) or os.environ.get("SIDETALK_AGENT")
+    args.agent = getattr(args, "agent", None)
     cwd = getattr(args, "directory", ".")
     try:
         if args.command in ("hook", "hooks"):
@@ -255,6 +244,7 @@ def main(argv=None):
             else:
                 print(json.dumps(hooks.definition(args.client, name, args.strict), indent=2))
             return 0
+        args.agent = args.agent or os.environ.get("SIDETALK_AGENT")
         with closing(Store(Project(cwd))) as store:
             return run(args, store)
     except KeyboardInterrupt:

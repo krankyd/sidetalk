@@ -20,7 +20,8 @@ def recovery_risks(project, claims):
     risks = []
     try:
         other = peer(project, Path(old["root"]))
-        if other.branch() != old["branch"]:
+        current = other.branch()
+        if any(current != claim["claimed_branch"] for claim in claims):
             risks.append("owner branch changed")
         if other.dirty():
             risks.append(f"outstanding edits in {other.root}")

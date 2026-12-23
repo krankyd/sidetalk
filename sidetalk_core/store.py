@@ -4,6 +4,7 @@ import sqlite3
 import time
 
 from .project import Conflict, Problem, agent_name, clean, private_home
+from .audit import recovery_risks
 
 DEFAULT_TTL = 1800
 SCHEMA = """
@@ -52,16 +53,22 @@ class Store:
         try:
             self.db.execute("PRAGMA foreign_keys=ON")
             version = self.db.execute("PRAGMA user_version").fetchone()[0]
-            if version == 0:
+            if version < 2:
                 with self.transaction():
                     # A concurrent first invocation may already have initialized the file.
                     version = self.db.execute("PRAGMA user_version").fetchone()[0]
                     if version == 0:
                         for statement in SCHEMA.strip().rstrip(";").split(";"):
                             self.db.execute(statement)
-                        self.db.execute("PRAGMA user_version=1")
                         version = 1
-            if version != 1:
+                    if version == 1:
+                        # A heartbeat after switching branches must not hide unmerged work.
+                        self.db.execute("ALTER TABLE claims ADD COLUMN claimed_branch TEXT")
+                        self.db.execute("UPDATE claims SET claimed_branch="
+                                        "(SELECT branch FROM agents WHERE name=owner)")
+                        self.db.execute("PRAGMA user_version=2")
+                        version = 2
+            if version != 2:
                 raise Problem("Unsupported database version. Check your Sidetalk version.")
         except BaseException:
             self.db.close()
@@ -188,11 +195,32 @@ class Store:
                                        (warning, name, warning)).rowcount > 0
         return ids, bool(warning and warn)
 
+    def has_unread(self, name):
+        return self.db.execute("SELECT 1 FROM messages WHERE recipient=? AND read IS NULL",
+                               (name,)).fetchone() is not None
+
+    def response(self, sender, mid, ack):
+        original = self.db.execute("SELECT acked FROM messages WHERE id=? AND sender=?",
+                                   (validate_id(mid), sender)).fetchone()
+        if not original:
+            raise Problem("Expected a message sent by this agent.")
+        if ack:
+            return {"acknowledged": mid} if original["acked"] is not None else None
+        return self.rows("SELECT *, NULL AS handoff, NULL AS answer FROM messages"
+                         " WHERE parent=? AND kind='reply' ORDER BY id", mid)
+
     def claims(self):
         return self.rows("""
-            SELECT path,owner,since,offer,root,branch,seen,ttl,offline
+            SELECT path,owner,since,offer,root,branch,claimed_branch,seen,ttl,offline
             FROM claims JOIN agents ON owner=name ORDER BY path
             """)
+
+    def _branch(self, name):
+        row = self.db.execute("SELECT branch FROM agents WHERE name=? AND root=? AND offline=0",
+                              (name, str(self.project.root))).fetchone()
+        if not row:
+            raise Conflict("Session changed. Join this checkout again.")
+        return row["branch"]
 
     def check(self, name, paths, *, reserve=False, required=False):
         with self.transaction(write=reserve) as now:
@@ -208,8 +236,10 @@ class Store:
             if errors:
                 raise Conflict(", ".join(errors))
             if reserve:
-                self.db.executemany("INSERT INTO claims(path, owner, since) VALUES(?,?,?)"
-                                    " ON CONFLICT(path) DO NOTHING", ((p, name, now) for p in paths))
+                branch = self._branch(name)
+                self.db.executemany("INSERT INTO claims(path, owner, since, claimed_branch)"
+                                    " VALUES(?,?,?,?) ON CONFLICT(path) DO NOTHING",
+                                    ((p, name, now, branch) for p in paths))
         return {"claimed" if reserve else "clear": paths}
 
     def _owned(self, name, paths):
@@ -255,8 +285,8 @@ class Store:
                 raise Conflict("This agent cannot resolve that handoff.")
             owner = recipient if action == "accept" else sender
             if action == "accept":
-                self.db.execute("UPDATE claims SET offer=NULL, owner=?, since=? WHERE offer=?",
-                                (owner, now, mid))
+                self.db.execute("UPDATE claims SET offer=NULL, owner=?, since=?, claimed_branch=?"
+                                " WHERE offer=?", (owner, now, self._branch(owner), mid))
             else:
                 self.db.execute("UPDATE claims SET offer=NULL WHERE offer=?", (mid,))
             self.db.execute("UPDATE offers SET state=? WHERE id=?", (state, mid))
@@ -266,8 +296,6 @@ class Store:
         return {"handoff": mid, "state": state, "owner": owner}
 
     def recover(self, name, owner, paths, *, reviewed=False):
-        from .audit import recovery_risks
-
         if name == owner:
             raise Problem("Use heartbeat to renew your own claims.")
         with self.transaction(write=False) as now:
@@ -284,8 +312,13 @@ class Store:
             for offer in {row["offer"] for row in current if row["offer"] is not None}:
                 self.db.execute("UPDATE offers SET state='superseded' WHERE id=?", (offer,))
                 self.db.execute("UPDATE claims SET offer=NULL WHERE offer=?", (offer,))
-            self.db.executemany("UPDATE claims SET owner=?,since=? WHERE path=?",
-                                ((name, now, p) for p in paths))
+                recipient = self.db.execute("SELECT recipient FROM messages WHERE id=?", (offer,)).fetchone()[0]
+                if recipient != name:
+                    self._post(name, recipient, "update", "Handoff superseded",
+                               f"Recovery superseded handoff #{offer}.", now, offer)
+            branch = self._branch(name)
+            self.db.executemany("UPDATE claims SET owner=?,since=?,claimed_branch=? WHERE path=?",
+                                ((name, now, branch, p) for p in paths))
             self._post(name, owner, "update", "Stale reservations recovered", "\n".join(paths), now)
         return {"recovered": paths, "from": owner, "risks": risks}
 

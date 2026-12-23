@@ -1,0 +1,4 @@
+include sidetalk
+include CONTRIBUTING.md
+include scripts/build_zipapp.py
+recursive-include tests *.py

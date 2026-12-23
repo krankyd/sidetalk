@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sidetalk"
+dynamic = ["version"]
+description = "Local coordination for Claude Code and Codex across Git worktrees"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+keywords = ["git", "worktrees", "claude-code", "codex", "sqlite"]
+classifiers = [
+  "Environment :: Console",
+  "Operating System :: MacOS",
+  "Operating System :: POSIX",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Version Control :: Git",
+]
+
+[project.scripts]
+sidetalk = "sidetalk_core.cli:main"
+
+[project.urls]
+Repository = "https://github.com/krankyd/sidetalk"
+Issues = "https://github.com/krankyd/sidetalk/issues"
+
+[tool.setuptools]
+packages = ["sidetalk_core"]
+
+[tool.setuptools.dynamic]
+version = {attr = "sidetalk_core.__version__"}
