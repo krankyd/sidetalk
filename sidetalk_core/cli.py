@@ -31,7 +31,7 @@ def parser():
 
     version = command("version", "Show the app, database schema and runtime versions.")
     version.add_argument("--history", action="store_true", help="include bundled release notes")
-    init = command("init", "Choose fresh state or import a verified 0.1 database.")
+    init = command("init", "Choose fresh state or import a verified earlier database.")
     choice = init.add_mutually_exclusive_group(required=True)
     choice.add_argument("--fresh", dest="initialize", action="store_const", const="fresh")
     choice.add_argument("--import-legacy", dest="initialize", action="store_const", const="import")

@@ -93,7 +93,7 @@ class Lane:
             trust = f"projects={{{json.dumps(str(self.other))}={{trust_level=\"trusted\"}}}}"
             command = ["codex", "exec", "--json", "--ephemeral", "--ignore-user-config",
                        "--dangerously-bypass-hook-trust", "--sandbox", "workspace-write",
-                       "--effort", "low", "-c", trust, "-C", str(self.cwd)]
+                       "-c", "model_reasoning_effort=\"low\"", "-c", trust, "-C", str(self.cwd)]
             if self.model:
                 command += ["--model", self.model]
             command.append("-")
@@ -102,6 +102,9 @@ class Lane:
         output = result.stdout + "\n" + result.stderr
         (self.base / f"{label}.log").write_text(output)
         self.check(f"{label}: client finished", result.returncode == 0)
+        if result.returncode:
+            # Later checks would only repeat this failure.
+            raise ValueError((result.stderr or result.stdout).strip()[-300:] or "client failed")
         return output
 
     def edit(self, name):

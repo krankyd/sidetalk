@@ -2,13 +2,17 @@ from contextlib import closing
 import json
 import os
 import shlex
+import shutil
 import sqlite3
+import struct
 import subprocess
+import sys
 import time
+import unittest
 from unittest.mock import patch
 
 from sidetalk_core import SCHEMA_VERSION, __version__, hooks
-from sidetalk_core.project import Project, budget, git
+from sidetalk_core.project import Project, budget, creation_time, git, parse_statx
 from sidetalk_core.store import SCHEMA
 from .support import Repository
 
@@ -133,6 +137,65 @@ class Isolation(Repository):
         self.assertNotEqual(self.call(folder, "doctor")["database_id"], original)
         self.assertEqual(self.call(folder, "status")["claims"], [])
         self.assertEqual(self.call(folder, "inbox", "bob", "--peek"), [])
+
+    def test_creation_time_separates_reused_inodes(self):
+        with patch("sidetalk_core.project.creation_time", side_effect=[1, 1, 2, None]):
+            first, same, replaced, unknown = (Project(self.left) for _ in range(4))
+        self.assertEqual(first.key, same.key)
+        self.assertEqual(len({first.key, replaced.key, unknown.key}), 3)
+        self.assertEqual(unknown.key, unknown.inode_key)
+        self.assertEqual(first.inode_key, replaced.inode_key)
+        self.assertFalse(unknown.has_creation_time)
+
+    def test_statx_layout(self):
+        data = bytearray(256)
+        self.assertIsNone(parse_statx(bytes(data)))
+        struct.pack_into("=I", data, 0, 0x800)
+        struct.pack_into("=qI", data, 80, 12, 34)
+        self.assertEqual(parse_statx(bytes(data)), 12 * 10**9 + 34)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux only")
+    def test_linux_creation_time_matches_stat_command(self):
+        folder = Project(self.left).common
+        expected = subprocess.run(["stat", "-c", "%W", str(folder)], capture_output=True, text=True).stdout.strip()
+        if expected in ("", "0", "-"):
+            self.skipTest("No creation time on this filesystem")
+        self.assertEqual(creation_time(folder, folder.stat()) // 10**9, int(expected))
+
+    def test_deleted_repository_state_never_reappears(self):
+        folder = self.root / "deleted"
+        for i in range(6):
+            self.git(self.root, "init", "-q", "--template=", str(folder))
+            if not Project(folder).has_creation_time:
+                self.skipTest("No creation time on this filesystem")
+            self.assertEqual(self.call(folder, "status")["claims"], [])
+            self.assertEqual(self.call(folder, "history", "bob"), [])
+            self.call(folder, "send", "--from", "alice", "--to", "bob", "old")
+            self.call(folder, "claim", "--agent", "alice", "old.txt")
+            shutil.rmtree(folder)
+            # Varying allocations in between makes inode reuse likely on XFS.
+            for n in range(i % 3):
+                (self.root / f"gap-{i}-{n}").mkdir()
+
+    def test_inode_keyed_database_needs_a_choice_and_keeps_its_id(self):
+        with patch("sidetalk_core.project.creation_time", return_value=None):
+            with self.store(self.left) as old:
+                old.touch("alice")
+                old.check("alice", ["kept.txt"], reserve=True)
+                identity, path = old.identity, old.path
+        original = path.read_bytes()
+        self.assertIn("deleted repository", self.call(self.left, "status", code=2)["error"])
+        self.call(self.left, "init", "--import-legacy")
+        self.assertEqual(self.call(self.right, "status")["claims"][0]["path"], "kept.txt")
+        self.assertEqual(self.call(self.right, "doctor")["database_id"], identity)
+        self.assertEqual(path.read_bytes(), original)
+
+    def test_inode_keyed_database_can_be_left_behind(self):
+        with patch("sidetalk_core.project.creation_time", return_value=None):
+            with self.store(self.left) as old:
+                old.touch("alice")
+        self.call(self.left, "init", "--fresh")
+        self.assertEqual(self.call(self.right, "status")["agents"], [])
 
     def legacy(self):
         self.home.mkdir(mode=0o700)

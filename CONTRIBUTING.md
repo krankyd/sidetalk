@@ -46,10 +46,10 @@ Use semantic versioning. Increment the patch number for compatible fixes, the mi
 3. Run the commands below from a clean, reviewed checkout. Set the intended tag to match the version. The check only compares strings and never creates a Git tag.
 
 ```sh
-python3 scripts/check_release.py --tag v0.2.1
+python3 scripts/check_release.py --tag v0.2.2
 python3 -m unittest discover -v
 python3 scripts/build_release.py
-(cd dist && shasum -a 256 -c sidetalk-0.2.1-SHA256SUMS)
+(cd dist && shasum -a 256 -c sidetalk-0.2.2-SHA256SUMS)
 ```
 
 The build produces a versioned executable Python archive, source distribution, wheel and checksums. It compares package contents with the sources, license and version. Check the wheel in a clean virtual environment and the standalone executable in another worktree. Rehearse upgrades with a copy of the previous version’s data. Review the package manifest, run `scripts/live_check.py` and repeat the tests on macOS before publishing. Linux is currently untested. If you run the suite there, update the README with the result.
