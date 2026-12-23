@@ -4,7 +4,7 @@ Run `sidetalk version --history` for these notes offline. See the [upgrade guide
 
 ## v0.2.1
 
-**In preparation**
+**Released · 23 Dec 2026**
 
 Harden hooks against project-controlled code and remove edit lockouts.
 

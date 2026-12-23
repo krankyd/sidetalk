@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes target the latest 0.2.x code on main. While 0.2.1 is in preparation, 0.1.0 users should avoid reusing a checkout path for unrelated work. Use a maintained Python and Git on a local filesystem. Older Python versions in the compatibility matrix may have reached upstream end of life.
+Security fixes target the latest 0.2.x code on main. 0.1.0 users should upgrade and, until then, avoid reusing a checkout path for unrelated work. Use a maintained Python and Git on a local filesystem. Older Python versions in the compatibility matrix may have reached upstream end of life.
 
 ## Reporting a problem
 

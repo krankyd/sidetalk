@@ -6,7 +6,7 @@ SCHEMA_VERSION = 3
 RELEASES = (
     {
         "version": __version__,
-        "status": "In preparation",
+        "status": "Released · 23 Dec 2026",
         "summary": "Harden hooks against project-controlled code and remove edit lockouts.",
         "notes": (
             "Security: scans no longer run Git clean or process filters configured by a repository.",

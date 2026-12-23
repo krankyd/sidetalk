@@ -203,7 +203,7 @@ The audit skips ignored files and submodule contents. It checks linked worktrees
 <!-- releases:start -->
 | Version | Status | Highlights |
 | --- | --- | --- |
-| [v0.2.1](CHANGELOG.md#v021) | In preparation | Harden hooks against project-controlled code and remove edit lockouts. |
+| [v0.2.1](CHANGELOG.md#v021) | Released · 23 Dec 2026 | Harden hooks against project-controlled code and remove edit lockouts. |
 | [v0.2.0](CHANGELOG.md#v020) | Not released · superseded by 0.2.1 | Pair terminals, follow open questions and review ownership changes. |
 | [v0.1.0](CHANGELOG.md#v010) | Initial build · 23 Dec 2026 | Local SQLite messaging and reservations across Git worktrees. |
 <!-- releases:end -->
